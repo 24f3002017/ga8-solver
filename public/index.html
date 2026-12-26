@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GA8 Helper Toolkit — IIT Madras TDS</title>
+  <style>
+    :root {
+      --bg: #0b0d0f;
+      --surface: #12161b;
+      --surface-alt: #181d24;
+      --border: #323944;
+      --border-strong: #545f70;
+      --text: #f2f4f7;
+      --muted: #9aa4b2;
+      --accent: #e6ff70;
+      --accent-ink: #0b0d0f;
+      --err: #ff8e8e;
+      --ok: #9df2a1;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      border-radius: 0;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .wrap {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 24px 20px 56px;
+    }
+
+    header {
+      border-bottom: 2px solid var(--border-strong);
+      padding-bottom: 16px;
+      margin-bottom: 28px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 12px;
+    }
+
+    .brand {
+      font-family: var(--mono);
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      margin: 0;
+    }
+
+    .subtitle {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .privacy-tag {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--accent);
+      border: 1px solid var(--accent);
+      padding: 4px 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 18px 20px;
+      margin-bottom: 20px;
+    }
+
+    h2 {
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin: 0 0 12px;
+      color: var(--accent);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+
+    p {
+      margin: 0 0 12px;
+      color: var(--text);
+    }
+
+    .muted {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .code-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 0;
+      border: 1px solid var(--border-strong);
+      background: #07090b;
+      margin-bottom: 10px;
+    }
+
+    pre {
+      margin: 0;
+      padding: 10px 12px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text);
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    button, a.btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--surface-alt);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      padding: 8px 14px;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    button:hover, a.btn:hover {
+      background: #252c36;
+      border-color: var(--text);
+    }
+
+    .code-row button {
+      border: 0;
+      border-left: 1px solid var(--border-strong);
+    }
+
+    button.primary, a.btn.primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+    }
+
+    button.primary:hover, a.btn.primary:hover {
+      background: #d2f046;
+      border-color: #d2f046;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    th, td {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      font-family: var(--mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      background: var(--surface-alt);
+      color: var(--muted);
+    }
+
+    td.qid {
+      font-family: var(--mono);
+      font-weight: 700;
+      color: var(--accent);
+      width: 56px;
+    }
+
+    td.mode {
+      font-family: var(--mono);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .status-text {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 2px 5px;
+      border: 1px solid var(--border-strong);
+      display: inline-block;
+    }
+
+    .status-ready {
+      color: var(--ok);
+      border-color: var(--ok);
+    }
+
+    .status-stub {
+      color: var(--muted);
+      border-color: var(--border-strong);
+    }
+
+    .grid-form {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    label {
+      display: block;
+      font-family: var(--mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    input[type="text"], input[type="number"], select {
+      width: 100%;
+      background: #07090b;
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      padding: 8px 10px;
+      font-family: var(--mono);
+      font-size: 13px;
+    }
+
+    input:focus, select:focus {
+      outline: 2px solid var(--accent);
+      outline-offset: -1px;
+    }
+
+    .validation {
+      font-family: var(--mono);
+      font-size: 12px;
+      margin-bottom: 12px;
+      min-height: 18px;
+    }
+
+    .validation.ok { color: var(--ok); }
+    .validation.err { color: var(--err); }
+
+    .btn-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .steps-list {
+      display: grid;
+      gap: 10px;
+    }
+
+    .step-item {
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      padding: 10px 12px;
+    }
+
+    .step-label {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+      margin-bottom: 6px;
+      display: block;
+    }
+
+    footer {
+      margin-top: 24px;
+      border-top: 1px solid var(--border);
+      padding-top: 14px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    code {
+      font-family: var(--mono);
+      font-size: 12px;
+      background: #07090b;
+      border: 1px solid var(--border);
+      padding: 1px 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1 class="brand">GA8 HELPER TOOLKIT</h1>
+        <p class="subtitle">Open-source educational toolkit for IIT Madras TDS Graded Assignment 8</p>
+      </div>
+      <div class="privacy-tag">100% Client-Side / Zero Telemetry</div>
+    </header>
+
+    <section>
+      <h2>01 / Browser Console Script Loader</h2>
+      <p class="muted">
+        Open DevTools Console on <code>exam.sanand.workers.dev</code> and run the loader below to mount the
+        draggable floating helper panel. It reads session parameters locally and never auto-clicks Check or Save.
+      </p>
+      <div class="grid-form">
+        <div>
+          <label for="script-url">Hosted ga8-helper.js URL</label>
+          <input type="text" id="script-url" value="https://your-host.example/ga8-helper.js" />
+        </div>
+      </div>
+      <div class="code-row">
+        <pre id="loader-cmd"></pre>
+        <button type="button" data-copy="loader-cmd">Copy</button>
+      </div>
+      <div class="btn-bar">
+        <a class="btn" href="./ga8-helper.js" download="ga8-helper.js">Download ga8-helper.js</a>
+        <a class="btn" href="./ga8-helper.js" target="_blank" rel="noopener">View Source</a>
+      </div>
+    </section>
+
+    <section>
+      <h2>02 / Question Coverage (Q1–Q10)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Q</th>
+            <th>Topic</th>
+            <th>Mode</th>
+            <th>Status</th>
+            <th>Notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="qid">Q1</td>
+            <td>Custom hook slot</td>
+            <td class="mode">Manual Hook</td>
+            <td><span class="status-text status-stub">Stub</span></td>
+            <td><code>GA8Helper.solveQ1(ctx)</code> returns <code>{ status: "manual_hook" }</code>.</td>
+          </tr>
+          <tr>
+            <td class="qid">Q2</td>
+            <td>Custom hook slot</td>
+            <td class="mode">Manual Hook</td>
+            <td><span class="status-text status-stub">Stub</span></td>
+            <td><code>GA8Helper.solveQ2(ctx)</code> returns <code>{ status: "manual_hook" }</code>.</td>
+          </tr>
+          <tr>
+            <td class="qid">Q3</td>
+            <td>Memo chain crawler</td>
+            <td class="mode">Browser API</td>
+            <td><span class="status-text status-ready">Implemented</span></td>
+            <td>Budget-safe DFS backtracking with cursor tracking and ID verification.</td>
+          </tr>
+          <tr>
+            <td class="qid">Q4</td>
+            <td>Night shift assignment</td>
+            <td class="mode">Browser JS</td>
+            <td><span class="status-text status-ready">Implemented</span></td>
+            <td>Exact branch-and-bound solver reconciling Sections A–H (waivers honored).</td>
+          </tr>
+          <tr>
+            <td class="qid">Q5</td>
+            <td>Custom hook slot</td>
+            <td class="mode">Manual Hook</td>
+            <td><span class="status-text status-stub">Stub</span></td>
+            <td>No reference solver included in toolkit.</td>
+          </tr>
+          <tr>
+            <td class="qid">Q6</td>
+            <td>Idempotent ledger &amp; HMAC attest</td>
+            <td class="mode">Browser + Worker</td>
+            <td><span class="status-text status-ready">Implemented</span></td>
+            <td>Local Web Crypto HMAC proof + live <code>/state</code>, <code>/apply</code>, <code>/attest</code> verifier.</td>
+          </tr>
+          <tr>
+            <td class="qid">Q7</td>
+            <td>Merkle audit-log vault</td>
+            <td class="mode">Browser + Worker</td>
+            <td><span class="status-text status-ready">Implemented</span></td>
+            <td>SHA-256 RFC 6962-style tree builder, inclusion proof verifier, Worker checker.</td>
+          </tr>
+          <tr>
+            <td class="qid">Q8</td>
+            <td>Bulls &amp; Cows game</td>
+            <td class="mode">Browser JS</td>
+            <td><span class="status-text status-ready">Implemented</span></td>
+            <td>Minimax solver over all 5,040 distinct 4-digit codes.</td>
+          </tr>
+          <tr>
+            <td class="qid">Q9</td>
+            <td>TDS lecture transcript search</td>
+            <td class="mode">Starter Kit</td>
+            <td><span class="status-text status-ready">Exported</span></td>
+            <td>357 timestamped JSON transcripts, sanitized Cloudflare Worker, 3-step deploy.</td>
+          </tr>
+          <tr>
+            <td class="qid">Q10</td>
+            <td>&lt;=260-byte quantized CNN</td>
+            <td class="mode">PyTorch / Colab</td>
+            <td><span class="status-text status-ready">Packaged</span></td>
+            <td><code>all2_c4_s2</code> (260 B) + <code>basin_hop</code> runner with CUDA/MPS/CPU auto-detect.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>03 / Q10 Command &amp; Colab Link Generator</h2>
+      <p class="muted">
+        Enter the exact 10 unique characters shown in your Q10 prompt to generate the local CLI command and
+        a Google Colab launch link.
+      </p>
+      <div class="grid-form">
+        <div>
+          <label for="q10-chars">10 Unique Characters</label>
+          <input type="text" id="q10-chars" maxlength="10" value="039DEGKMQR" autocomplete="off" />
+        </div>
+        <div>
+          <label for="q10-device">Device</label>
+          <select id="q10-device">
+            <option value="auto">auto (CUDA / MPS / CPU)</option>
+            <option value="cuda">cuda</option>
+            <option value="mps">mps</option>
+            <option value="cpu">cpu</option>
+          </select>
+        </div>
+        <div>
+          <label for="q10-seed">Seed</label>
+          <input type="number" id="q10-seed" value="37" min="0" />
+        </div>
+        <div>
+          <label for="q10-hops">Hop Rounds</label>
+          <input type="number" id="q10-hops" value="6" min="0" max="50" />
+        </div>
+      </div>
+      <div class="grid-form">
+        <div>
+          <label for="q10-repo">GitHub Repo for Colab Link (optional, owner/repo)</label>
+          <input type="text" id="q10-repo" placeholder="e.g. your-user/ga8-solver" />
+        </div>
+        <div>
+          <label for="q10-branch">Branch</label>
+          <input type="text" id="q10-branch" value="main" />
+        </div>
+      </div>
+      <div id="q10-validation" class="validation"></div>
+
+      <label for="q10-cmd">Local Python Command (run from q10/)</label>
+      <div class="code-row">
+        <pre id="q10-cmd"></pre>
+        <button type="button" data-copy="q10-cmd">Copy</button>
+      </div>
+
+      <label for="q10-colab-url">Google Colab URL</label>
+      <div class="code-row">
+        <pre id="q10-colab-url"></pre>
+        <button type="button" data-copy="q10-colab-url">Copy</button>
+      </div>
+
+      <div class="btn-bar">
+        <a id="q10-colab-link" class="btn primary" href="https://colab.research.google.com/" target="_blank" rel="noopener">Open in Google Colab</a>
+        <a class="btn" href="./q10/solve_q10.py" download="solve_q10.py">Download solve_q10.py</a>
+        <a class="btn" href="./q10/GA8_Q10_Colab.ipynb" download="GA8_Q10_Colab.ipynb">Download Notebook</a>
+      </div>
+    </section>
+
+    <section>
+      <h2>04 / Q9 Starter Kit (357 Transcripts + Cloudflare Worker)</h2>
+      <p class="muted">
+        All personal keys, account IDs, and deployment URLs are stripped. Run these three steps inside <code>q9/</code>.
+      </p>
+      <div class="steps-list">
+        <div class="step-item">
+          <span class="step-label">STEP 1 — Prepare wrangler.toml &amp; create D1 database</span>
+          <div class="code-row">
+            <pre id="q9-step1">cd q9 &amp;&amp; STEP=1 ./deploy.sh
+npx wrangler d1 create ga8-q9-clips
+# Paste the returned database_id into wrangler.toml</pre>
+            <button type="button" data-copy="q9-step1">Copy</button>
+          </div>
+        </div>
+        <div class="step-item">
+          <span class="step-label">STEP 2 — Set UPLOAD_KEY secret &amp; deploy Worker</span>
+          <div class="code-row">
+            <pre id="q9-step2">export UPLOAD_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+STEP=2 ./deploy.sh</pre>
+            <button type="button" data-copy="q9-step2">Copy</button>
+          </div>
+        </div>
+        <div class="step-item">
+          <span class="step-label">STEP 3 — Upload all 357 pre-exported transcripts</span>
+          <div class="code-row">
+            <pre id="q9-step3">export WORKER_URL="https://ga8-q9-transcript-search.&lt;your-subdomain&gt;.workers.dev"
+STEP=3 ./deploy.sh</pre>
+            <button type="button" data-copy="q9-step3">Copy</button>
+          </div>
+        </div>
+      </div>
+      <p class="muted" style="margin-top: 10px; margin-bottom: 0;">
+        Optional local BM25 search without Cloudflare: <code>python3 q9/search.py "cloud run deploy"</code>.
+      </p>
+    </section>
+
+    <footer>
+      <span>IIT Madras TDS GA8 — Open-Source Educational Toolkit</span>
+      <span>No cookies / No analytics / Never auto-submits</span>
+    </footer>
+  </div>
+
+  <script>
+    (() => {
+      const ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+      const scriptUrlInput = document.getElementById("script-url");
+      const loaderCmdEl = document.getElementById("loader-cmd");
+
+      const q10CharsEl = document.getElementById("q10-chars");
+      const q10DeviceEl = document.getElementById("q10-device");
+      const q10SeedEl = document.getElementById("q10-seed");
+      const q10HopsEl = document.getElementById("q10-hops");
+      const q10RepoEl = document.getElementById("q10-repo");
+      const q10BranchEl = document.getElementById("q10-branch");
+      const q10ValidationEl = document.getElementById("q10-validation");
+      const q10CmdEl = document.getElementById("q10-cmd");
+      const q10ColabUrlEl = document.getElementById("q10-colab-url");
+      const q10ColabLinkEl = document.getElementById("q10-colab-link");
+
+      if (window.location.protocol.startsWith("http")) {
+        scriptUrlInput.value = new URL("./ga8-helper.js", window.location.href).href;
+      }
+
+      function updateLoader() {
+        const url = scriptUrlInput.value.trim() || "https://your-host.example/ga8-helper.js";
+        loaderCmdEl.textContent = `fetch(${JSON.stringify(url)}).then(r => r.text()).then(eval);`;
+      }
+
+      function updateQ10() {
+        const raw = q10CharsEl.value.toUpperCase().replace(/[^0-9A-Z]/g, "");
+        if (q10CharsEl.value !== raw) q10CharsEl.value = raw;
+        const unique = new Set(raw);
+        const sorted = raw.split("").sort().join("");
+
+        let valid = true;
+        let msg = "Valid 10-character alphabet.";
+        if (raw.length !== 10) {
+          valid = false;
+          msg = `Need exactly 10 characters (currently ${raw.length}).`;
+        } else if (unique.size !== 10) {
+          valid = false;
+          msg = "Characters must all be unique.";
+        } else if (![...raw].every((c) => ALPHABET.includes(c))) {
+          valid = false;
+          msg = "Only 0-9 and A-Z are allowed.";
+        } else if (raw !== sorted) {
+          msg = `Valid (note: sorted order would be ${sorted}).`;
+        }
+
+        q10ValidationEl.textContent = msg;
+        q10ValidationEl.className = "validation " + (valid ? "ok" : "err");
+
+        const device = q10DeviceEl.value;
+        const seed = Number.parseInt(q10SeedEl.value, 10) || 0;
+        const hops = Math.max(0, Number.parseInt(q10HopsEl.value, 10) || 0);
+        q10CmdEl.textContent = `python3 solve_q10.py "${raw || "039DEGKMQR"}" --device ${device} --seed ${seed} --hop-rounds ${hops} --out model.json`;
+
+        const repo = q10RepoEl.value.trim().replace(/^https?:\/\/github\.com\//, "").replace(/\/+$/, "");
+        const branch = q10BranchEl.value.trim() || "main";
+        const colabUrl = repo
+          ? `https://colab.research.google.com/github/${repo}/blob/${branch}/q10/GA8_Q10_Colab.ipynb`
+          : "https://colab.research.google.com/#create=true (upload q10/GA8_Q10_Colab.ipynb)";
+        q10ColabUrlEl.textContent = colabUrl;
+        q10ColabLinkEl.href = repo ? colabUrl : "https://colab.research.google.com/";
+      }
+
+      document.querySelectorAll("button[data-copy]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const target = document.getElementById(btn.getAttribute("data-copy"));
+          if (!target) return;
+          const text = target.textContent;
+          let ok = false;
+          try {
+            await navigator.clipboard.writeText(text);
+            ok = true;
+          } catch {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.left = "-9999px";
+            document.body.appendChild(ta);
+            ta.select();
+            ok = document.execCommand("copy");
+            ta.remove();
+          }
+          const prev = btn.textContent;
+          btn.textContent = ok ? "Copied" : "Failed";
+          setTimeout(() => (btn.textContent = prev), 1200);
+        });
+      });
+
+      scriptUrlInput.addEventListener("input", updateLoader);
+      [q10CharsEl, q10DeviceEl, q10SeedEl, q10HopsEl, q10RepoEl, q10BranchEl].forEach((el) =>
+        el.addEventListener("input", updateQ10)
+      );
+
+      updateLoader();
+      updateQ10();
+    })();
+  </script>
+</body>
+</html>

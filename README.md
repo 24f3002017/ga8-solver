@@ -53,7 +53,7 @@ ga8-solver/
 Open DevTools Console on `exam.sanand.workers.dev/tds-2026-09-ga8` and run:
 
 ```js
-fetch("https://<your-host>/ga8-helper.js").then(r => r.text()).then(eval);
+fetch("https://ga8-solver.pages.dev/ga8-helper.js").then(r => r.text()).then(eval);
 ```
 
 Or paste the contents of `public/ga8-helper.js` directly into the console. When `public/` is hosted on Cloudflare Pages, `public/_headers` adds CORS headers for `GET` and `OPTIONS` on `/ga8-helper.js`.

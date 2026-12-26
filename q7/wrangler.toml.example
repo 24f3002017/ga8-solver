@@ -1,0 +1,16 @@
+# Copy to wrangler.toml and fill in your own Cloudflare values.
+# NEVER commit wrangler.toml with personal account_id or secrets.
+
+name = "ga8-q7-merkle-vault"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+# account_id = "YOUR_CLOUDFLARE_ACCOUNT_ID"
+
+[[durable_objects.bindings]]
+name = "MERKLE_LOG"
+class_name = "MerkleLog"
+
+[[migrations]]
+tag = "v1"
+# Workers Free compatible SQLite-backed Durable Object:
+new_sqlite_classes = ["MerkleLog"]

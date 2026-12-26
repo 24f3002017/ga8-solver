@@ -1,0 +1,21 @@
+# Local Wrangler configs and caches (may contain account IDs; never commit secrets)
+q*/wrangler.toml
+.wrangler/
+
+# Local environment and secret files
+.dev.vars
+.env
+.env.*
+
+# Logs and dependencies
+*.log
+node_modules/
+.DS_Store
+
+# Local model outputs, saved answers, and submissions
+model.json
+final*.json
+result.json
+submission*.json
+*.local.json
+q10/*.json

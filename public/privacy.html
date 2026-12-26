@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Privacy - GA8 Helper Toolkit</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <style>
+    :root {
+      --bg: #f7f7f5;
+      --surface: #ffffff;
+      --border: #c9c9c4;
+      --text: #17191c;
+      --muted: #555b63;
+      --accent: #1f4d2e;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; border-radius: 0; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 15px;
+      line-height: 1.6;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 32px 20px 48px;
+    }
+    header {
+      border-bottom: 2px solid var(--text);
+      padding-bottom: 12px;
+      margin-bottom: 24px;
+    }
+    h1 {
+      font-family: var(--mono);
+      font-size: 22px;
+      letter-spacing: 0.03em;
+      margin: 0 0 6px;
+    }
+    .subtitle { margin: 0; color: var(--muted); font-size: 13px; }
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 16px 18px;
+      margin-bottom: 14px;
+    }
+    h2 {
+      font-family: var(--mono);
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin: 0 0 8px;
+      color: var(--accent);
+    }
+    p { margin: 0 0 8px; }
+    p:last-child { margin-bottom: 0; }
+    a { color: var(--accent); }
+    footer {
+      margin-top: 24px;
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Privacy</h1>
+      <p class="subtitle">GA8 Helper Toolkit</p>
+    </header>
+
+    <section>
+      <h2>Short version</h2>
+      <p>This site is static, collects no data, and runs its helper scripts locally in your browser.</p>
+    </section>
+
+    <section>
+      <h2>What this project collects</h2>
+      <p>Nothing. There are no analytics, cookies, tracking pixels, advertising scripts, or contact forms on these pages.</p>
+    </section>
+
+    <section>
+      <h2>How the helper runs</h2>
+      <p>The browser scripts run locally in your browser tab. The helper reads exam page values only to solve the tasks you run, and writes answers only into the exam page fields you can review. Requests go only to the exam page you are already using (for example, the Q5 Ask control) and to Worker endpoints you deploy yourself.</p>
+      <p>If a real token input is detected on the Q5 section, a masked in-memory fallback bar is used only for that tab session. Tokens are never stored in local storage, session storage, cookies, URLs, or logs.</p>
+    </section>
+
+    <section>
+      <h2>Your own Workers and keys</h2>
+      <p>Every student deploys their own Cloudflare Workers with their own ATTEST_KEY and other secrets. This project does not provide shared keys, accounts, or private deployment URLs.</p>
+    </section>
+
+    <section>
+      <h2>Third-party services</h2>
+      <p>This site may be hosted on Cloudflare Pages, and the optional Workers run on Cloudflare. The Q10 Colab link opens Google Colab. Those services handle requests under their own privacy policies.</p>
+    </section>
+
+    <section>
+      <h2>Questions</h2>
+      <p>Open an issue in the project repository if you have a question about this notice.</p>
+    </section>
+
+    <footer>
+      <a href="./index.html">Home</a>
+      <a href="./terms.html">Terms</a>
+      <span>No cookies / No analytics</span>
+    </footer>
+  </main>
+</body>
+</html>

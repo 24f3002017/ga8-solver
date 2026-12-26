@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GA8 Helper Toolkit — IIT Madras TDS</title>
+  <title>GA8 Helper Toolkit - IIT Madras TDS</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <style>
     :root {
       --bg: #0b0d0f;
@@ -297,6 +298,15 @@
       gap: 8px;
     }
 
+    footer a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    footer a:hover {
+      text-decoration: underline;
+    }
+
     code {
       font-family: var(--mono);
       font-size: 12px;
@@ -319,8 +329,32 @@
     <section>
       <h2>01 / Browser Console Script Loader</h2>
       <p class="muted">
-        Open DevTools Console on <code>exam.sanand.workers.dev</code> and run the loader below to mount the
-        draggable floating helper panel. It reads session parameters locally and never auto-clicks Check or Save.
+        Open DevTools Console on <code>exam.sanand.workers.dev/tds-2026-09-ga8</code> and run the loader below.
+        The script auto-detects Q1–Q10, auto-fills eligible answer boxes once with pretty JSON (preserving any
+        non-empty answer box), shows a dismissible bottom-right toast, and prints a
+        <code>Question | Status | Note</code> table in Console. Q5 is processed last: if all 8 receipt keys are
+        already unlocked it parses/fills immediately; otherwise it shows a 1-line confirm bar inside the toast
+        (<code>Q5 ready (uses 6/12 Ask turns, no token input on page)</code> with <code>Solve Q5</code> /
+        <code>Skip</code>) and drives the live Q5 chat controls (<code>#q-spec-game-server-ask</code>,
+        <code>#q-spec-game-server-askbtn</code>) for the 6 SOP prompts before filling
+        <code>#q-spec-game-server</code>. A masked in-memory token bar is used only as a fallback if a real token
+        input is detected inside the Q5 section; tokens are never stored or logged. It never clicks Check,
+        Check all, Save, or Submit. Existing answers can be replaced explicitly with
+        <code>GA8Helper.runAll({ overwrite: true })</code>. Optional console helpers:
+        <code>GA8Helper.solveQ5Auto()</code>, <code>GA8Helper.sendNextQ5()</code>,
+        <code>GA8Helper.copyQ5Prompts()</code>, <code>GA8Helper.run(6, { workerUrl: "https://..." })</code>,
+        <code>GA8Helper.run(7, { url: "https://..." })</code>,
+        <code>GA8Helper.run(8, { url: "https://..." })</code>, and <code>GA8Helper.openPanel()</code>.
+        Q1–Q10 map strictly to their own <code>#hq-*</code> <code>&lt;details&gt;</code> containers and answer
+        controls. Q7 (<code>#q-merkle-vault-server</code>) and Q8 (<code>#q-codebreaker-server</code>) are
+        <code>input[type="url"]</code> fields: they stay <code>needs_input</code> until a URL is supplied, then
+        fill only that URL input (never JSON).
+      </p>
+      <p class="muted">
+        <strong>For classmates:</strong> every student deploys their own Workers with their own
+        <code>ATTEST_KEY</code> and keeps their keys and personal deployment URLs private. Do not share or reuse
+        another student's key or Worker URL. This helper fills answers only and never clicks Check, Check all,
+        Save, or Submit. Keep the last check reserved for Save, and review your answers before submitting.
       </p>
       <div class="grid-form">
         <div>
@@ -396,16 +430,16 @@
           <tr>
             <td class="qid">Q7</td>
             <td>Merkle audit-log vault</td>
-            <td class="mode">Browser + Worker</td>
+            <td class="mode">URL input</td>
             <td><span class="status-text status-ready">Implemented</span></td>
-            <td>SHA-256 RFC 6962-style tree builder, inclusion proof verifier, Worker checker.</td>
+            <td>Maps <code>input#q-merkle-vault-server</code>; <code>needs_input</code> until run with <code>{ url }</code>, then fills only the URL field.</td>
           </tr>
           <tr>
             <td class="qid">Q8</td>
             <td>Bulls &amp; Cows game</td>
-            <td class="mode">Browser JS</td>
+            <td class="mode">URL input</td>
             <td><span class="status-text status-ready">Implemented</span></td>
-            <td>Minimax solver over all 5,040 distinct 4-digit codes.</td>
+            <td>Maps <code>input#q-codebreaker-server</code>; <code>needs_input</code> until run with <code>{ url }</code>, then fills only the URL field.</td>
           </tr>
           <tr>
             <td class="qid">Q9</td>
@@ -492,7 +526,7 @@
       </p>
       <div class="steps-list">
         <div class="step-item">
-          <span class="step-label">STEP 1 — Prepare wrangler.toml &amp; create D1 database</span>
+          <span class="step-label">STEP 1: Prepare wrangler.toml &amp; create D1 database</span>
           <div class="code-row">
             <pre id="q9-step1">cd q9 &amp;&amp; STEP=1 ./deploy.sh
 npx wrangler d1 create ga8-q9-clips
@@ -501,7 +535,7 @@ npx wrangler d1 create ga8-q9-clips
           </div>
         </div>
         <div class="step-item">
-          <span class="step-label">STEP 2 — Set UPLOAD_KEY secret &amp; deploy Worker</span>
+          <span class="step-label">STEP 2: Set UPLOAD_KEY secret &amp; deploy Worker</span>
           <div class="code-row">
             <pre id="q9-step2">export UPLOAD_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 STEP=2 ./deploy.sh</pre>
@@ -509,7 +543,7 @@ STEP=2 ./deploy.sh</pre>
           </div>
         </div>
         <div class="step-item">
-          <span class="step-label">STEP 3 — Upload all 357 pre-exported transcripts</span>
+          <span class="step-label">STEP 3: Upload all 357 pre-exported transcripts</span>
           <div class="code-row">
             <pre id="q9-step3">export WORKER_URL="https://ga8-q9-transcript-search.&lt;your-subdomain&gt;.workers.dev"
 STEP=3 ./deploy.sh</pre>
@@ -522,8 +556,51 @@ STEP=3 ./deploy.sh</pre>
       </p>
     </section>
 
+    <section>
+      <h2>05 / Q7 &amp; Q8 Cloudflare Worker Deploy</h2>
+      <p class="muted">
+        Both Workers share the CORS + <code>/attest?nonce=...</code> contract. Every student deploys their own
+        Workers with their own <code>ATTEST_KEY</code>. Copy the config template (the resulting
+        <code>wrangler.toml</code> is gitignored), set <code>ATTEST_KEY</code> at Wrangler's hidden prompt, and
+        deploy. Never commit <code>wrangler.toml</code>, keys, or personal deployment URLs.
+      </p>
+      <div class="steps-list">
+        <div class="step-item">
+          <span class="step-label">Q7: Merkle Vault Worker (SQLite Durable Object)</span>
+          <div class="code-row">
+            <pre id="q7-deploy">cd q7
+cp wrangler.toml.example wrangler.toml   # gitignored
+npx wrangler secret put ATTEST_KEY       # hidden prompt; never commit the key
+npx wrangler deploy
+GA8Helper.run(7, { url: "https://ga8-q7-merkle-vault.&lt;your-subdomain&gt;.workers.dev" })</pre>
+            <button type="button" data-copy="q7-deploy">Copy</button>
+          </div>
+        </div>
+        <div class="step-item">
+          <span class="step-label">Q8: Codebreaker Worker (stateless Bulls &amp; Cows solver)</span>
+          <div class="code-row">
+            <pre id="q8-deploy">cd q8
+cp wrangler.toml.example wrangler.toml   # gitignored
+npx wrangler secret put ATTEST_KEY       # hidden prompt; never commit the key
+npx wrangler deploy
+GA8Helper.run(8, { url: "https://ga8-q8-codebreaker.&lt;your-subdomain&gt;.workers.dev" })</pre>
+            <button type="button" data-copy="q8-deploy">Copy</button>
+          </div>
+        </div>
+      </div>
+      <p class="muted" style="margin-top: 10px; margin-bottom: 0;">
+        Optional wrappers: <code>cd q7 &amp;&amp; ./deploy.sh</code> and <code>cd q8 &amp;&amp; ./deploy.sh</code>.
+        Tests: <code>node q7/test_q7.mjs</code> and <code>node q8/test_q8.mjs</code>.
+      </p>
+    </section>
+
     <footer>
-      <span>IIT Madras TDS GA8 — Open-Source Educational Toolkit</span>
+      <span>IIT Madras TDS GA8 - Open-Source Educational Toolkit</span>
+      <span>
+        <a href="./privacy.html">Privacy</a>
+        /
+        <a href="./terms.html">Terms</a>
+      </span>
       <span>No cookies / No analytics / Never auto-submits</span>
     </footer>
   </div>

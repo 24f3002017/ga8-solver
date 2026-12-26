@@ -1,15 +1,15 @@
-# GA8 Q9 — Transcript Dataset & Cloudflare Worker Starter Kit
+# GA8 Q9: Transcript Dataset and Cloudflare Worker Starter Kit
 
 Contains:
-- `transcripts/` — 357 timestamped TDS lecture transcript JSON files (`{ video_id, title, segments }`).
-- `catalog.json` — Public course video catalog.
-- `unavailable.json` — 20 video IDs that were unavailable or had captions disabled.
-- `worker.mjs` — Sanitized Cloudflare Worker template (`/search`, `/ingest`, `/<SKILL_PATH>/SKILL.md`).
-- `wrangler.toml.example` — Template config with placeholder IDs (zero personal credentials).
-- `chunks.py` — Sliding-window transcript chunker (75s window, 55s stride).
-- `upload.py` — Batch uploader reading `WORKER_URL` and `UPLOAD_KEY` from environment variables.
-- `deploy.sh` — 3-step deploy script.
-- `search.py` — Optional local BM25 search CLI (no Cloudflare required).
+- `transcripts/`: 357 timestamped TDS lecture transcript JSON files (`{ video_id, title, segments }`).
+- `catalog.json`: public course video catalog.
+- `unavailable.json`: 20 video IDs that were unavailable or had captions disabled.
+- `worker.mjs`: sanitized Cloudflare Worker template (`/search`, `/ingest`, `/<SKILL_PATH>/SKILL.md`).
+- `wrangler.toml.example`: template config with placeholder IDs (zero personal credentials).
+- `chunks.py`: sliding-window transcript chunker (75s window, 55s stride).
+- `upload.py`: batch uploader reading `WORKER_URL` and `UPLOAD_KEY` from environment variables.
+- `deploy.sh`: 3-step deploy script.
+- `search.py`: optional local BM25 search CLI (no Cloudflare required).
 
 ## 3-Step Deploy
 

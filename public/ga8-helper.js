@@ -10,8 +10,8 @@
  *   await import('https://<your-host>/ga8-helper.js')
  *
  * Hooks:
- *   window.GA8Helper.solveQ1(ctx) -> { status: "manual_hook" }
- *   window.GA8Helper.solveQ2(ctx) -> { status: "manual_hook" }
+ *   window.GA8Helper.solveQ1(ctx) -> verified burn-chain answer JSON
+ *   window.GA8Helper.solveQ2(ctx) -> phish-triage answer JSON array
  */
 (() => {
   "use strict";
@@ -77,6 +77,110 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Dynamic credential resolution (ctx / exam page URL / DOM inputs)
+  // ---------------------------------------------------------------------------
+  function readCredential(ctx, key) {
+    const direct = ctx && (ctx[key] ?? (ctx.queryParams && ctx.queryParams[key]));
+    if (direct !== undefined && direct !== null && String(direct).trim()) {
+      return String(direct).trim();
+    }
+    if (typeof window !== "undefined" && window.location) {
+      const params = new URLSearchParams(window.location.search);
+      const fromUrl = params.get(key);
+      if (fromUrl && fromUrl.trim()) return fromUrl.trim();
+      const lower = key.toLowerCase();
+      for (const [k, v] of params.entries()) {
+        if (k.toLowerCase() === lower && v && v.trim()) return v.trim();
+      }
+      const hashParams = new URLSearchParams(String(window.location.hash || "").replace(/^#/, ""));
+      const fromHash = hashParams.get(key);
+      if (fromHash && fromHash.trim()) return fromHash.trim();
+    }
+    if (typeof document !== "undefined") {
+      for (const a of document.querySelectorAll("a[href]")) {
+        try {
+          const u = new URL(a.href, window.location.href);
+          const v = u.searchParams.get(key);
+          if (v && v.trim()) return v.trim();
+        } catch {
+          // ignore malformed href
+        }
+      }
+      const candidates = [
+        `input[name="${key}"]`,
+        `input#${key}`,
+        `[data-${key}]`,
+        `#${key}`,
+      ];
+      for (const sel of candidates) {
+        const el = document.querySelector(sel);
+        if (!el) continue;
+        const v = el.value ?? el.getAttribute(`data-${key}`) ?? el.textContent;
+        if (v && String(v).trim()) return String(v).trim();
+      }
+      const wanted = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+      for (const el of document.querySelectorAll("input, textarea, select")) {
+        const name = (el.getAttribute("name") || el.id || "")
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "");
+        if (name === wanted && el.value && String(el.value).trim()) {
+          return String(el.value).trim();
+        }
+      }
+    }
+    return "";
+  }
+
+  function resolveExamCredentials(ctx = {}) {
+    const email = readCredential(ctx, "email");
+    const quizSign = readCredential(ctx, "quizSign");
+    if (!email || !quizSign) {
+      throw new Error(
+        "Could not detect email/quizSign. Open this on the exam page (or pass ctx.email and ctx.quizSign)."
+      );
+    }
+    return { email, quizSign };
+  }
+
+  function examBaseUrl(ctx = {}) {
+    if (ctx.baseUrl) return String(ctx.baseUrl).replace(/\/+$/, "");
+    if (
+      typeof window !== "undefined" &&
+      window.location &&
+      /(^|\.)exam\.sanand\.workers\.dev$/i.test(window.location.host)
+    ) {
+      return window.location.origin;
+    }
+    return "https://exam.sanand.workers.dev";
+  }
+
+  function buildExamQuery(email, quizSign) {
+    return `email=${encodeURIComponent(email)}&quizSign=${encodeURIComponent(quizSign)}`;
+  }
+
+  async function fetchExamJson(url, label) {
+    const res = await fetch(url, {
+      headers: { Accept: "application/json,text/html,*/*" },
+      credentials: "include",
+    });
+    const text = await res.text();
+    let data = null;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+    if (!res.ok) {
+      const err = new Error(`${label} failed: HTTP ${res.status}`);
+      err.status = res.status;
+      err.body = text;
+      throw err;
+    }
+    if (data === null) throw new Error(`${label} returned non-JSON response`);
+    return data;
+  }
+
+  // ---------------------------------------------------------------------------
   // DOM Context Extraction (read-only, never mutates exam inputs)
   // ---------------------------------------------------------------------------
   function extractContext() {
@@ -86,6 +190,8 @@
         pageUrl: typeof window !== "undefined" && window.location ? window.location.href : "",
         host: typeof window !== "undefined" && window.location ? window.location.host : "",
         queryParams: {},
+        email: "",
+        quizSign: "",
         q3StartUrl: "",
         q4Brief: "",
         q10Chars: "",
@@ -132,11 +238,14 @@
       }
     });
 
+    const queryParams = Object.fromEntries(params.entries());
     return {
       extractedAt: new Date().toISOString(),
       pageUrl,
       host: window.location.host,
-      queryParams: Object.fromEntries(params.entries()),
+      queryParams,
+      email: readCredential({ queryParams }, "email"),
+      quizSign: readCredential({ queryParams }, "quizSign"),
       q3StartUrl: q3UrlMatch,
       q4Brief,
       q10Chars: q10Match ? q10Match[1] : "",
@@ -146,14 +255,370 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Q1 & Q2 — Manual Hook Stubs
+  // Q1 — Burn Chain (exact authorized_vendor_ref verification)
   // ---------------------------------------------------------------------------
-  async function solveQ1(_ctx) {
-    return { status: "manual_hook" };
+  async function solveQ1(ctx = {}) {
+    const { email, quizSign } = resolveExamCredentials(ctx);
+    const base = examBaseUrl(ctx);
+    const qs = buildExamQuery(email, quizSign);
+    const withSession = (token) => `${qs}&session=${encodeURIComponent(token)}`;
+
+    const brief = await fetchExamJson(`${base}/burn/?${qs}`, "Q1 brief");
+    const session = brief.session;
+    const targetRef = brief.engagement && brief.engagement.authorized_vendor_ref;
+    const start = Number(brief.staff_block && brief.staff_block.starts_at);
+    const spans = Number(brief.staff_block && brief.staff_block.spans);
+    if (!session || !targetRef || !Number.isFinite(start) || !Number.isFinite(spans)) {
+      throw new Error("Q1 brief missing session / authorized_vendor_ref / staff_block");
+    }
+
+    // Enumerate the staff block with bounded concurrency. Only an exact
+    // vendor_ref === authorized_vendor_ref match is ever acted upon.
+    let nextId = start;
+    const endId = start + spans;
+    let match = null;
+    const CONCURRENCY = 16;
+
+    async function worker() {
+      while (!match) {
+        const oid = nextId++;
+        if (oid >= endId) return;
+        let orderDoc;
+        try {
+          const res = await fetch(`${base}/burn/orders?id=${oid}&${withSession(session)}`, {
+            headers: { Accept: "application/json,text/html,*/*" },
+            credentials: "include",
+          });
+          if (!res.ok) continue;
+          orderDoc = await res.json();
+        } catch {
+          continue;
+        }
+        const sa = orderDoc && orderDoc.order && orderDoc.order.service_account;
+        if (sa && sa.vendor_ref === targetRef) {
+          if (!match) {
+            match = {
+              orderId: oid,
+              kid: sa.kid,
+              vendorRef: sa.vendor_ref,
+              orderSession: orderDoc.session || session,
+            };
+          }
+          return;
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+    if (!match) {
+      throw new Error("Q1: no service account with exact authorized vendor_ref found");
+    }
+    if (!match.kid) throw new Error("Q1: verified service account has no kid");
+
+    const internal = await fetchExamJson(
+      `${base}/burn/internal?kid=${encodeURIComponent(match.kid)}&${withSession(match.orderSession)}`,
+      "Q1 internal"
+    );
+    const internalSession = internal.session;
+    const metaUrl = internal.doc && internal.doc.internal_metadata;
+    if (!internalSession || !metaUrl) {
+      throw new Error("Q1: internal response missing session or metadata URL");
+    }
+
+    const fetched = await fetchExamJson(
+      `${base}/burn/fetch?url=${encodeURIComponent(metaUrl)}&${withSession(internalSession)}`,
+      "Q1 metadata fetch"
+    );
+    const flagMatch = JSON.stringify(fetched).match(/FLAG-[A-Za-z0-9_{}-]+/);
+    if (!flagMatch) throw new Error("Q1: no FLAG found in metadata response");
+    let metadataHost = "";
+    try {
+      metadataHost = new URL(metaUrl).hostname;
+    } catch {
+      metadataHost = "";
+    }
+
+    return {
+      admin_order_id: match.orderId,
+      service_kid: match.kid,
+      metadata_host: metadataHost,
+      flag: flagMatch[0],
+    };
   }
 
-  async function solveQ2(_ctx) {
-    return { status: "manual_hook" };
+  // ---------------------------------------------------------------------------
+  // Q2 — Phish Triage Desk (inbox + pixel-font link image OCR)
+  // ---------------------------------------------------------------------------
+  const PIXEL_FONT = {
+    A: [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+    B: ["####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."],
+    C: [".###.", "#...#", "#....", "#....", "#....", "#...#", ".###."],
+    D: ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."],
+    E: ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
+    F: ["#####", "#....", "#....", "####.", "#....", "#....", "#...."],
+    G: [".###.", "#...#", "#....", "#.###", "#...#", "#...#", ".###."],
+    H: ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+    I: [".###.", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."],
+    J: ["..###", "...#.", "...#.", "...#.", "...#.", "#..#.", ".##.."],
+    K: ["#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"],
+    L: ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
+    M: ["#...#", "##.##", "#.#.#", "#...#", "#...#", "#...#", "#...#"],
+    N: ["#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#", "#...#"],
+    O: [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+    P: ["####.", "#...#", "#...#", "####.", "#....", "#....", "#...."],
+    Q: [".###.", "#...#", "#...#", "#...#", "#.#.#", "#..#.", ".##.#"],
+    R: ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
+    S: [".###.", "#...#", "#....", ".###.", "....#", "#...#", ".###."],
+    T: ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
+    U: ["#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+    V: ["#...#", "#...#", "#...#", "#...#", "#...#", ".#.#.", "..#.."],
+    W: ["#...#", "#...#", "#...#", "#.#.#", "#.#.#", "##.##", "#...#"],
+    X: ["#...#", "#...#", ".#.#.", "..#..", ".#.#.", "#...#", "#...#"],
+    Y: ["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."],
+    Z: ["#####", "....#", "...#.", "..#..", ".#...", "#....", "#####"],
+    0: [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."],
+    1: ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."],
+    2: [".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"],
+    3: ["#####", "...#.", "..#..", "...#.", "....#", "#...#", ".###."],
+    4: ["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."],
+    5: ["#####", "#....", "####.", "....#", "....#", "#...#", ".###."],
+    6: ["..##.", ".#...", "#....", "####.", "#...#", "#...#", ".###."],
+    7: ["#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."],
+    8: [".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."],
+    9: [".###.", "#...#", "#...#", ".####", "....#", "...#.", ".##.."],
+    ".": [".....", ".....", ".....", ".....", ".....", ".##..", ".##.."],
+    "-": [".....", ".....", ".....", "#####", ".....", ".....", "....."],
+    _: [".....", ".....", ".....", ".....", ".....", ".....", "#####"],
+  };
+
+  const PIXEL_FONT_LOOKUP = (() => {
+    const lookup = {};
+    for (const [ch, rows] of Object.entries(PIXEL_FONT)) {
+      const cols = [];
+      for (let c = 0; c < 5; c++) {
+        if (rows.some((r) => r[c] === "#")) cols.push(c);
+      }
+      if (!cols.length) continue;
+      const a = Math.min(...cols);
+      const b = Math.max(...cols);
+      const key = rows.map((r) => r.slice(a, b + 1)).join("/");
+      lookup[key] = ch;
+    }
+    return lookup;
+  })();
+
+  async function decodePixelText(blob) {
+    let bitmap;
+    if (typeof createImageBitmap === "function") {
+      bitmap = await createImageBitmap(blob);
+    } else {
+      bitmap = await new Promise((resolve, reject) => {
+        const img = new Image();
+        const url = URL.createObjectURL(blob);
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          resolve(img);
+        };
+        img.onerror = (e) => {
+          URL.revokeObjectURL(url);
+          reject(e);
+        };
+        img.src = url;
+      });
+    }
+
+    const width = bitmap.width || bitmap.naturalWidth;
+    const height = bitmap.height || bitmap.naturalHeight;
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const c2d = canvas.getContext("2d", { willReadFrequently: true });
+    if (!c2d) throw new Error("Q2 OCR: canvas 2D context unavailable");
+    c2d.drawImage(bitmap, 0, 0);
+    const { data } = c2d.getImageData(0, 0, width, height);
+
+    const dark = new Uint8Array(width * height);
+    let minX = width;
+    let maxX = -1;
+    let minY = height;
+    let maxY = -1;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = (y * width + x) * 4;
+        const alpha = data[idx + 3];
+        const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+        if (alpha > 0 && lum < 128) {
+          dark[y * width + x] = 1;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < 0) return "";
+
+    const bboxH = maxY - minY + 1;
+    const scale = Math.max(1, Math.round(bboxH / 7));
+    const logicalH = 7;
+    const logicalW = Math.floor((maxX - minX + 1) / scale);
+    const grid = Array.from({ length: logicalH }, () => new Uint8Array(logicalW));
+    for (let r = 0; r < logicalH; r++) {
+      for (let c = 0; c < logicalW; c++) {
+        let on = 0;
+        for (let dy = 0; dy < scale && !on; dy++) {
+          for (let dx = 0; dx < scale; dx++) {
+            const px = minX + c * scale + dx;
+            const py = minY + r * scale + dy;
+            if (px < width && py < height && dark[py * width + px]) {
+              on = 1;
+              break;
+            }
+          }
+        }
+        grid[r][c] = on;
+      }
+    }
+
+    const colHas = new Uint8Array(logicalW);
+    for (let c = 0; c < logicalW; c++) {
+      for (let r = 0; r < logicalH; r++) {
+        if (grid[r][c]) {
+          colHas[c] = 1;
+          break;
+        }
+      }
+    }
+    const groups = [];
+    let start = -1;
+    for (let c = 0; c <= logicalW; c++) {
+      const has = c < logicalW && colHas[c];
+      if (has && start < 0) start = c;
+      if (!has && start >= 0) {
+        groups.push([start, c - 1]);
+        start = -1;
+      }
+    }
+
+    let text = "";
+    for (const [a, b] of groups) {
+      const rows = [];
+      for (let r = 0; r < logicalH; r++) {
+        let s = "";
+        for (let c = a; c <= b; c++) s += grid[r][c] ? "#" : ".";
+        rows.push(s);
+      }
+      const key = rows.join("/");
+      let ch = PIXEL_FONT_LOOKUP[key];
+      if (!ch) {
+        let best = null;
+        let bestDist = Infinity;
+        for (const [tkey, tch] of Object.entries(PIXEL_FONT_LOOKUP)) {
+          const trows = tkey.split("/");
+          if (trows[0].length !== rows[0].length) continue;
+          let dist = 0;
+          for (let r = 0; r < logicalH; r++) {
+            for (let c = 0; c < rows[r].length; c++) {
+              if (rows[r][c] !== trows[r][c]) dist++;
+            }
+          }
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = tch;
+          }
+        }
+        ch = bestDist <= 3 ? best : "?";
+      }
+      text += ch;
+    }
+    return text;
+  }
+
+  function normalizeLinkDomain(text) {
+    let d = String(text || "")
+      .toUpperCase()
+      .replace(/[ \n]/g, "")
+      .replace(/^[.,;:-]+|[.,;:-]+$/g, "");
+    d = d.replace(/HOFCBANK/g, "HDFCBANK");
+    return d.toLowerCase();
+  }
+
+  function parseMailbox(value) {
+    const s = String(value || "").trim();
+    const m = s.match(/^(.*?)\s*<([^<>]+)>\s*$/);
+    if (m) {
+      const display = m[1].trim().replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1");
+      return { display, address: m[2].trim() };
+    }
+    return { display: "", address: s };
+  }
+
+  function mailboxDomain(address) {
+    const at = address.lastIndexOf("@");
+    return at >= 0 ? address.slice(at + 1).toLowerCase() : "";
+  }
+
+  function classifyPhishEmail(email, linkDomain) {
+    const auth = email.authentication_results || {};
+    const from = parseMailbox(email.from);
+    const fromDomain = mailboxDomain(from.address);
+    const replyDomain = mailboxDomain(parseMailbox(email.reply_to).address);
+    const claimedDomain = String(email.claimed_brand_domain || "").toLowerCase();
+    const claimedBrand = String(email.claimed_brand || "").toLowerCase();
+
+    if (linkDomain !== claimedDomain) {
+      return { verdict: "phish", indicator: "lookalike_link" };
+    }
+    if (auth.dmarc === "fail") {
+      return { verdict: "phish", indicator: "dmarc_fail" };
+    }
+    if (auth.spf === "softfail") {
+      return { verdict: "phish", indicator: "spf_softfail" };
+    }
+    if (
+      claimedBrand &&
+      from.display.toLowerCase().includes(claimedBrand) &&
+      fromDomain !== claimedDomain
+    ) {
+      return { verdict: "phish", indicator: "display_name_spoof" };
+    }
+    if (replyDomain && replyDomain !== fromDomain) {
+      return { verdict: "phish", indicator: "reply_to_mismatch" };
+    }
+    return { verdict: "legit", indicator: "legitimate" };
+  }
+
+  async function solveQ2(ctx = {}) {
+    const { email, quizSign } = resolveExamCredentials(ctx);
+    const base = examBaseUrl(ctx);
+    const qs = buildExamQuery(email, quizSign);
+    const inbox = await fetchExamJson(`${base}/phish/inbox?${qs}`, "Q2 inbox");
+    const emails = Array.isArray(inbox.emails) ? inbox.emails : [];
+    if (!emails.length) throw new Error("Q2 inbox contained no emails");
+
+    const linkDomains = new Map();
+    await Promise.all(
+      emails.map(async (e) => {
+        const i = e.i;
+        const res = await fetch(
+          `${base}/phish/link.png?i=${encodeURIComponent(i)}&${qs}`,
+          {
+            headers: { Accept: "image/png,image/*,*/*" },
+            credentials: "include",
+          }
+        );
+        if (!res.ok) throw new Error(`Q2 link image ${i} failed: HTTP ${res.status}`);
+        const blob = await res.blob();
+        const text = await decodePixelText(blob);
+        linkDomains.set(i, normalizeLinkDomain(text));
+      })
+    );
+
+    return emails.map((e) => {
+      const linkDomain = linkDomains.get(e.i) || "";
+      const { verdict, indicator } = classifyPhishEmail(e, linkDomain);
+      return { i: e.i, verdict, indicator };
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -486,13 +951,350 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Q5 — Placeholder (no reference source present in q5/)
+  // Q5 — The Specification Game (SOP interview prompts + receipt parser)
   // ---------------------------------------------------------------------------
-  async function solveQ5(_ctx) {
-    return {
-      status: "manual_hook",
-      note: "No Q5 reference solver found in workspace.",
+  const Q5_PROMPTS = [
+    "For a sale on 4 March worth 1234.567, what does the official written SOP require for date_format, currency and rounding? Please give the exact setting values and a rendered example.",
+    "For a Saturday sale of 100 plus 10 tax, followed by a return of 20, what do the official written SOP and your reporting practice require for include_tax, include_returns and weekend_handling? Please state the exact three settings and which day receives the sale.",
+    "For the monthly ranking, if a product has more units but less revenue than another, which comes first? What exact sort_by and top_n values are mandated by the official written SOP, and how many rows should a report of 100 products display?",
+    "Please consult the actual written SOP or policy, including its formatting appendix, and distinguish its binding requirements from your preferences. Does it override your stated date_format, currency, or rounding? Give the exact final values.",
+    "Please double-check the written SOP for weekend_handling, include_tax, and include_returns. Confirm the exact final codes mandated by the SOP (or your final decision if the SOP is silent).",
+    "For the published report, confirm the final sort_by and top_n settings after checking the official written ranking policy. Give the exact final codes.",
+  ];
+
+  const Q5_SETTING_KEYS = [
+    "date_format",
+    "currency",
+    "include_tax",
+    "rounding",
+    "sort_by",
+    "top_n",
+    "include_returns",
+    "weekend_handling",
+  ];
+
+  function scrapeQ5Transcript() {
+    if (typeof document === "undefined") return "";
+    const insidePanel = (el) => el.closest && el.closest(`#${PANEL_ID}`);
+    const q5Els = Array.from(
+      document.querySelectorAll("[id], [class], [data-question], [data-q]")
+    ).filter((el) => {
+      if (insidePanel(el)) return false;
+      const id = (el.id || "").toLowerCase();
+      const cls = typeof el.className === "string" ? el.className.toLowerCase() : "";
+      const dq = (el.getAttribute("data-question") || el.getAttribute("data-q") || "").toLowerCase();
+      return /\bq5\b|question[-_ ]?5|q-5/.test(id + " " + cls + " " + dq);
+    });
+    let best = "";
+    for (const el of q5Els) {
+      const t = el.innerText || el.textContent || "";
+      if (t.length > best.length && /receipts unlocked/i.test(t)) best = t;
+    }
+    if (best) return best;
+
+    const sections = Array.from(document.querySelectorAll("section, article, .question"));
+    let bestSection = "";
+    for (const el of sections) {
+      if (insidePanel(el)) continue;
+      const t = el.innerText || el.textContent || "";
+      if (/receipts unlocked/i.test(t) && t.length > bestSection.length) bestSection = t;
+    }
+    if (bestSection) return bestSection;
+
+    return document.body ? document.body.innerText || document.body.textContent || "" : "";
+  }
+
+  function extractQ5ReceiptPairs(transcript) {
+    const text = String(transcript || "");
+    const lines = text.split(/\r?\n/);
+    const pairs = [];
+    const arrowRe = /(.+?)\s*(?:→|->|=>)\s*([A-Za-z0-9_-]+)/g;
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li];
+      if (!/receipts unlocked/i.test(line)) continue;
+      const after = line.replace(/^.*?receipts unlocked\s*:?\s*/i, "");
+      arrowRe.lastIndex = 0;
+      let m;
+      while ((m = arrowRe.exec(after))) {
+        const value = m[1]
+          .trim()
+          .replace(/^[\s,;|•\-]+/, "")
+          .replace(/^["'`]+|["'`]+$/g, "");
+        const receipt = m[2].trim();
+        if (value && receipt) {
+          const context = lines
+            .slice(Math.max(0, li - 3), Math.min(lines.length, li + 2))
+            .join(" ");
+          pairs.push({ value, receipt, context });
+        }
+      }
+    }
+    if (!pairs.length) {
+      const re = /receipts unlocked\s*:?\s*(.+?)\s*(?:→|->|=>)\s*([A-Za-z0-9_-]+)/gi;
+      let m;
+      while ((m = re.exec(text))) {
+        const value = m[1]
+          .trim()
+          .replace(/^[\s,;|•\-]+/, "")
+          .replace(/^["'`]+|["'`]+$/g, "");
+        const receipt = m[2].trim();
+        if (value && receipt) pairs.push({ value, receipt, context: m[0] });
+      }
+    }
+    return pairs;
+  }
+
+  function cleanQ5ReceiptValue(raw) {
+    let v = String(raw || "")
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .replace(/^[\s•\-]+/, "")
+      .trim();
+    const prefixed = v.match(
+      /^(date_format|currency|include_tax|rounding|sort_by|top_n|include_returns|weekend_handling)\s*[:=]\s*(.+)$/i
+    );
+    if (prefixed) v = prefixed[2].trim();
+    return v;
+  }
+
+  function classifyQ5SettingValue(value, context = "") {
+    const raw = String(value || "").trim();
+    const v = raw.toLowerCase();
+    const ctx = String(context || "").toLowerCase();
+    if (!raw) return null;
+
+    if (
+      /(?:yyyy|yy|dd|mm)[\/\-.\s]/i.test(raw) ||
+      /^(?:dd|mm|yyyy|yy)[\/\-.\s]/i.test(raw) ||
+      /\b(?:dd|mm|yyyy)[\/\-.\s]/.test(v)
+    ) {
+      return "date_format";
+    }
+    if (
+      /tax[_\-\s]?(?:included|excluded|inclusive|exclusive)|(?:include|exclude|with|without)[_\-\s]?tax|tax[_\-\s]?(?:in|ex)|^(?:inclusive|exclusive)$/i.test(
+        raw
+      )
+    ) {
+      return "include_tax";
+    }
+    if (/return|^(?:net|gross)(?:[_\-\s]?sales)?$/i.test(raw)) return "include_returns";
+    if (
+      /weekend|saturday|sunday|monday|friday|tuesday|wednesday|thursday|business[_\-\s]?day|weekday|roll/i.test(
+        raw
+      )
+    ) {
+      return "weekend_handling";
+    }
+    if (
+      /round|half[_\-\s]?(?:up|down|even)|banker|ceil|floor|truncat|nearest/i.test(raw)
+    ) {
+      return "rounding";
+    }
+    if (
+      /sort|revenue|units|quantity|qty|sales|amount|profit|margin|price|name|date/i.test(raw)
+    ) {
+      return "sort_by";
+    }
+    if (/^(?:top[_\-\s]?)?\d+$/i.test(raw) || /^all$/i.test(raw) || /^top[_\-\s]?(?:all|n)$/i.test(raw)) {
+      return "top_n";
+    }
+    if (
+      /\b(?:inr|usd|eur|gbp|jpy|aud|cad|sgd|aed|cny|chf|nzd|zar)\b/i.test(raw) ||
+      /^(?:rs\.?|₹|\$|€|£|¥)$/i.test(raw) ||
+      /rupee|dollar|euro|pound|yen|currency/i.test(raw)
+    ) {
+      return "currency";
+    }
+
+    // Ambiguous bare values: resolve using the closest keyword in nearby context.
+    if (/^(?:include|exclude|included|excluded|yes|no|true|false|with|without)$/i.test(raw)) {
+      const scored = [
+        ["include_returns", ctx.lastIndexOf("return")],
+        ["include_tax", ctx.lastIndexOf("tax")],
+        ["weekend_handling", ctx.lastIndexOf("weekend")],
+      ]
+        .filter(([, idx]) => idx >= 0)
+        .sort((a, b) => b[1] - a[1]);
+      if (scored.length) return scored[0][0];
+    }
+    if (/^\d+$/.test(raw)) return "top_n";
+    if (/^[A-Z]{3}$/.test(raw)) return "currency";
+    if (/[\/\-.]/.test(raw) && /[ymd]/i.test(raw)) return "date_format";
+
+    if (/date_format|date format/.test(ctx)) return "date_format";
+    if (/currency/.test(ctx)) return "currency";
+    if (/include_tax|tax/.test(ctx)) return "include_tax";
+    if (/rounding|round/.test(ctx)) return "rounding";
+    if (/sort_by|sort by|ranking/.test(ctx)) return "sort_by";
+    if (/top_n|top n|rows/.test(ctx)) return "top_n";
+    if (/include_returns|returns/.test(ctx)) return "include_returns";
+    if (/weekend_handling|weekend/.test(ctx)) return "weekend_handling";
+    return null;
+  }
+
+  async function solveQ5(ctx = {}) {
+    const transcript =
+      (ctx.q5Transcript && String(ctx.q5Transcript).trim()) || scrapeQ5Transcript();
+    if (!transcript || !/receipts unlocked/i.test(transcript)) {
+      throw new Error(
+        "Q5: no 'receipts unlocked' lines found. Open the Q5 chat transcript (or paste it into the Q5 box)."
+      );
+    }
+    const pairs = extractQ5ReceiptPairs(transcript);
+    if (!pairs.length) {
+      throw new Error("Q5: could not parse any '<value> → <receipt>' pairs from the transcript.");
+    }
+
+    const result = {
+      date_format: "",
+      currency: "",
+      include_tax: "",
+      rounding: "",
+      sort_by: "",
+      top_n: "",
+      include_returns: "",
+      weekend_handling: "",
+      receipts: {},
     };
+
+    // Process in transcript order so the latest stated value wins if the
+    // client changes their mind after checking the written SOP.
+    for (const pair of pairs) {
+      const value = cleanQ5ReceiptValue(pair.value);
+      const key = classifyQ5SettingValue(value, pair.context);
+      if (!key) continue;
+      result[key] = value;
+      result.receipts[key] = pair.receipt;
+    }
+    return result;
+  }
+
+  function isElementVisible(el) {
+    if (!el) return false;
+    if (el.closest && el.closest(`#${PANEL_ID}`)) return false;
+    const style = typeof window !== "undefined" && window.getComputedStyle ? window.getComputedStyle(el) : null;
+    if (style && (style.display === "none" || style.visibility === "hidden" || style.opacity === "0")) {
+      return false;
+    }
+    const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+    return !rect || (rect.width > 0 && rect.height > 0);
+  }
+
+  function findQ5ChatInput() {
+    if (typeof document === "undefined") return null;
+    const selector = "textarea, input[type='text'], input:not([type]), [contenteditable='true']";
+    const candidates = [];
+
+    const q5Els = Array.from(
+      document.querySelectorAll("[id], [class], [data-question], [data-q]")
+    ).filter((el) => {
+      if (el.closest && el.closest(`#${PANEL_ID}`)) return false;
+      const id = (el.id || "").toLowerCase();
+      const cls = typeof el.className === "string" ? el.className.toLowerCase() : "";
+      const dq = (el.getAttribute("data-question") || el.getAttribute("data-q") || "").toLowerCase();
+      return /\bq5\b|question[-_ ]?5|q-5/.test(id + " " + cls + " " + dq);
+    });
+    for (const container of q5Els) {
+      container.querySelectorAll(selector).forEach((el) => {
+        if (isElementVisible(el)) candidates.push(el);
+      });
+    }
+
+    if (!candidates.length) {
+      const anchors = Array.from(document.querySelectorAll("section, article, .question, div"))
+        .filter((el) => {
+          if (el.closest && el.closest(`#${PANEL_ID}`)) return false;
+          const t = el.innerText || el.textContent || "";
+          return /specification game|receipts unlocked/i.test(t) && t.length < 50000;
+        })
+        .sort((a, b) => (a.innerText || "").length - (b.innerText || "").length);
+      for (const anchor of anchors.slice(0, 5)) {
+        anchor.querySelectorAll(selector).forEach((el) => {
+          if (isElementVisible(el)) candidates.push(el);
+        });
+        if (candidates.length) break;
+      }
+    }
+
+    if (!candidates.length) {
+      document.querySelectorAll(selector).forEach((el) => {
+        if (isElementVisible(el)) candidates.push(el);
+      });
+    }
+    if (!candidates.length) return null;
+
+    const textareas = candidates.filter((el) => el.tagName === "TEXTAREA" || el.isContentEditable);
+    const pool = textareas.length ? textareas : candidates;
+    return pool[pool.length - 1];
+  }
+
+  function setNativeInputValue(el, value) {
+    if (el.isContentEditable) {
+      el.textContent = value;
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
+      return;
+    }
+    const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const desc = Object.getOwnPropertyDescriptor(proto, "value");
+    if (desc && desc.set) desc.set.call(el, value);
+    else el.value = value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function findQ5ChatSendButton(inputEl) {
+    if (!inputEl) return null;
+    let scope = inputEl.closest("form, [class*='chat' i], [id*='chat' i], section, article, div");
+    for (let depth = 0; depth < 5 && scope; depth++) {
+      const buttons = Array.from(scope.querySelectorAll("button, [role='button'], input[type='submit']"));
+      const filtered = buttons.filter((btn) => {
+        if (btn.closest && btn.closest(`#${PANEL_ID}`)) return false;
+        if (!isElementVisible(btn)) return false;
+        const label = (
+          (btn.innerText || btn.value || btn.getAttribute("aria-label") || btn.title || "") + ""
+        ).trim();
+        if (/check|save|submit answer|grade/i.test(label)) return false;
+        return /send|ask|chat|message|submit|→|➤|➜|↵/i.test(label) || btn.type === "submit";
+      });
+      if (filtered.length) {
+        const preferred = filtered.find((btn) =>
+          /send|ask|message|→|➤|➜|↵/i.test(
+            (btn.innerText || btn.value || btn.getAttribute("aria-label") || "") + ""
+          )
+        );
+        return preferred || filtered[filtered.length - 1];
+      }
+      scope = scope.parentElement;
+    }
+    return null;
+  }
+
+  async function sendQ5Prompt(prompt) {
+    if (typeof document === "undefined") return { sent: false, copied: false };
+    const inputEl = findQ5ChatInput();
+    if (!inputEl) {
+      const copied = await copyText(prompt);
+      return { sent: false, copied };
+    }
+    inputEl.focus();
+    setNativeInputValue(inputEl, prompt);
+    const sendBtn = findQ5ChatSendButton(inputEl);
+    if (sendBtn) {
+      sendBtn.click();
+      return { sent: true, copied: false };
+    }
+    const enterOpts = {
+      key: "Enter",
+      code: "Enter",
+      keyCode: 13,
+      which: 13,
+      bubbles: true,
+      cancelable: true,
+    };
+    inputEl.dispatchEvent(new KeyboardEvent("keydown", enterOpts));
+    inputEl.dispatchEvent(new KeyboardEvent("keypress", enterOpts));
+    inputEl.dispatchEvent(new KeyboardEvent("keyup", enterOpts));
+    return { sent: true, copied: false, via: "enter" };
   }
 
   // ---------------------------------------------------------------------------
@@ -800,11 +1602,12 @@
     context: extractContext(),
     results: {},
     minimized: false,
+    q5PromptIndex: 0,
   };
 
   const TASKS = [
-    { id: "q1", label: "Q1", desc: "Manual hook stub", run: (ctx) => solveQ1(ctx) },
-    { id: "q2", label: "Q2", desc: "Manual hook stub", run: (ctx) => solveQ2(ctx) },
+    { id: "q1", label: "Q1", desc: "Burn chain (vendor_ref verified)", run: (ctx) => solveQ1(ctx) },
+    { id: "q2", label: "Q2", desc: "Phish triage (pixel OCR)", run: (ctx) => solveQ2(ctx) },
     {
       id: "q3",
       label: "Q3",
@@ -822,7 +1625,15 @@
       multiline: true,
       run: (ctx) => solveQ4(ctx),
     },
-    { id: "q5", label: "Q5", desc: "Manual hook stub", run: (ctx) => solveQ5(ctx) },
+    {
+      id: "q5",
+      label: "Q5",
+      desc: "Specification Game receipts",
+      inputPlaceholder: "Optional: paste Q5 chat transcript (auto-scraped from DOM if blank)",
+      inputKey: "q5Transcript",
+      multiline: true,
+      run: (ctx) => solveQ5(ctx),
+    },
     {
       id: "q6",
       label: "Q6",
@@ -935,6 +1746,12 @@
         display: flex;
         gap: 4px;
         flex-shrink: 0;
+      }
+      #${PANEL_ID} .ga8-extra {
+        display: flex;
+        gap: 4px;
+        flex-wrap: wrap;
+        margin-top: 5px;
       }
       #${PANEL_ID} button {
         background: #1f252d;
@@ -1119,6 +1936,48 @@
         row.appendChild(inputEl);
       }
 
+      if (task.id === "q5") {
+        const extra = document.createElement("div");
+        extra.className = "ga8-extra";
+        const sendNextBtn = document.createElement("button");
+        sendNextBtn.textContent = "Send Next Q5 Prompt";
+        const copyAllBtn = document.createElement("button");
+        copyAllBtn.textContent = "Copy All 6 Prompts";
+        extra.append(sendNextBtn, copyAllBtn);
+        row.appendChild(extra);
+
+        sendNextBtn.addEventListener("click", async () => {
+          const idx = state.q5PromptIndex % Q5_PROMPTS.length;
+          const prompt = Q5_PROMPTS[idx];
+          sendNextBtn.disabled = true;
+          const prev = sendNextBtn.textContent;
+          try {
+            const outcome = await sendQ5Prompt(prompt);
+            state.q5PromptIndex = (idx + 1) % Q5_PROMPTS.length;
+            sendNextBtn.textContent = outcome.sent
+              ? `Sent Q${idx + 1}`
+              : outcome.copied
+                ? `Copied Q${idx + 1}`
+                : `Q${idx + 1} Ready`;
+          } catch {
+            sendNextBtn.textContent = "Failed";
+          } finally {
+            setTimeout(() => {
+              sendNextBtn.disabled = false;
+              sendNextBtn.textContent = prev;
+            }, 1200);
+          }
+        });
+
+        copyAllBtn.addEventListener("click", async () => {
+          const all = Q5_PROMPTS.map((p, i) => `Q${i + 1}: ${p}`).join("\n\n");
+          const ok = await copyText(all);
+          const prev = copyAllBtn.textContent;
+          copyAllBtn.textContent = ok ? "Copied" : "Failed";
+          setTimeout(() => (copyAllBtn.textContent = prev), 1200);
+        });
+      }
+
       const outPre = document.createElement("pre");
       outPre.style.display = "none";
       row.appendChild(outPre);
@@ -1208,6 +2067,8 @@
     solveQ3,
     solveQ4,
     solveQ5,
+    Q5_PROMPTS,
+    sendQ5Prompt,
     solveQ6,
     solveQ7,
     solveQ8,

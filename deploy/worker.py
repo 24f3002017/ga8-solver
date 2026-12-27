@@ -1,0 +1,165 @@
+"""Build, deploy and verify a single student Worker inside GitHub Actions."""
+import argparse
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, build_opener
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVICES = {"q7": "ga8-q7-merkle-vault", "q8": "ga8-q8-codebreaker"}
+NAME = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+WORKER_URL = rf"https://{NAME}\.{NAME}\.workers\.dev"
+
+
+class DeploymentError(Exception):
+    """Only fixed, credential-free messages may reach the Actions log."""
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def configuration(worker, override):
+    if worker not in ("q6", "q7", "q8"):
+        raise DeploymentError("Select q6, q7 or q8.")
+    directory = ROOT / worker
+    config = directory / "wrangler.toml"
+    if not config.is_file():
+        config = directory / "wrangler.toml.example"
+    settings = tomllib.loads(config.read_text())
+    entry = settings.get("main")
+    if not entry or not (directory / entry).is_file():
+        if worker == "q6":
+            raise DeploymentError("Q6 needs your ledger Worker and matching Wrangler config. See q6/README.md.")
+        raise DeploymentError("Missing Worker entry point. Check main in the Wrangler config.")
+    if not (directory / entry).resolve().is_relative_to(directory):
+        raise DeploymentError("Keep the Worker entry point inside its question directory.")
+    name = override or settings.get("name", "")
+    if not re.fullmatch(NAME, name):
+        raise DeploymentError("Use a lowercase Worker name with letters, digits and internal hyphens only.")
+    if settings.get("workers_dev") is False or settings.get("routes") or settings.get("route"):
+        raise DeploymentError("Use a workers.dev configuration without custom routes for this workflow.")
+    return config, name
+
+
+def deployed_url(output, name):
+    records = [json.loads(line) for line in output.read_text().splitlines()]
+    targets = [
+        target for record in records
+        if record.get("type") == "deploy" and record.get("worker_name") == name
+        for target in record.get("targets", [])
+        if re.fullmatch(WORKER_URL, target) and target.startswith(f"https://{name}.")
+    ]
+    if len(targets) != 1:
+        raise DeploymentError("No unique workers.dev URL returned. Check your Cloudflare subdomain and deployment.")
+    return targets[0]
+
+
+def verify(worker, url, key):
+    """Check service identity and a new challenge without changing ledger or vault state."""
+    opener = build_opener(NoRedirect())
+
+    def read(path):
+        with opener.open(url + path, timeout=8) as response:
+            if response.status != 200 or response.headers.get_content_type() != "application/json":
+                raise DeploymentError("Expected a JSON response from the Worker.")
+            return json.loads(response.read(65536))
+
+    for attempt in range(5):
+        try:
+            if worker == "q6":
+                state = read("/state?run_id=verify-" + secrets.token_hex(12))
+                if not isinstance(state.get("balances"), dict):
+                    raise DeploymentError("Q6 must return a balances object from /state.")
+            else:
+                root = read("/")
+                if root.get("ok") is not True or root.get("service") != SERVICES[worker]:
+                    raise DeploymentError("Wrong Worker service. Check the selected question and Worker name.")
+            nonce = secrets.token_hex(32)
+            proof = read("/attest?nonce=" + nonce).get("proof")
+            expected = hmac.new(key.encode(), nonce.encode(), hashlib.sha256).hexdigest()
+            if isinstance(proof, str) and proof.isascii() and hmac.compare_digest(proof, expected):
+                return
+            raise DeploymentError("Attestation failed. Check the question-specific key and Worker binding.")
+        except HTTPError as exc:
+            if exc.code not in (404, 408, 429, 500, 502, 503, 504):
+                raise DeploymentError(f"Worker verification returned HTTP {exc.code}.") from None
+        except (URLError, TimeoutError, ConnectionError):
+            pass
+        if attempt < 4:
+            time.sleep(2 ** attempt)
+    raise DeploymentError("Worker verification timed out. Check the deployment before retrying.")
+
+
+def deploy(worker, override, dry_run):
+    config, name = configuration(worker, override)
+    temp = Path(os.environ["RUNNER_TEMP"])
+    wrangler = temp / "tools/node_modules/.bin/wrangler"
+    command = [str(wrangler), "deploy", "--name", name]
+    env = os.environ.copy()
+    key = env.pop("ATTEST_KEY", "")
+    env["WRANGLER_SEND_METRICS"] = "false"
+    env["CI"] = "true"
+    secret_input = ""
+    if dry_run:
+        command.append("--dry-run")
+        env.pop("CLOUDFLARE_API_TOKEN", None)
+        env.pop("CLOUDFLARE_ACCOUNT_ID", None)
+    else:
+        if not env.get("CLOUDFLARE_API_TOKEN") or not env.get("CLOUDFLARE_ACCOUNT_ID"):
+            raise DeploymentError("Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in Actions secrets.")
+        if not key:
+            raise DeploymentError(f"Set {worker.upper()}_ATTEST_KEY in Actions secrets.")
+        # Upload the key with the code in one deployment. It never enters argv or a file.
+        command.extend(["--secrets-file", "/dev/stdin"])
+        secret_input = json.dumps({"ATTEST_KEY": key})
+
+    # Wrangler selects its parser by extension and resolves main relative to the config.
+    with tempfile.TemporaryDirectory(dir=temp) as scratch, tempfile.NamedTemporaryFile(
+        dir=config.parent, suffix=".toml"
+    ) as settings:
+        settings.write(config.read_bytes())
+        settings.flush()
+        command.extend(["--config", settings.name])
+        output = Path(scratch) / "deploy.jsonl"
+        env["WRANGLER_OUTPUT_FILE_PATH"] = str(output)
+        result = subprocess.run(
+            command, input=secret_input, text=True, env=env, cwd=config.parent,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=240,
+        )
+        if result.returncode:
+            raise DeploymentError("Wrangler failed. Check the Worker config, account permissions and workers.dev setup.")
+        if dry_run:
+            print(f"{worker.upper()} dry run passed.")
+            return
+        url = deployed_url(output, name)
+    verify(worker, url, key)
+    (temp / "verified-url.txt").write_text(url + "\n")
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+        summary.write(f"## {worker.upper()} verified\n\n{url}\n\nDeployed to your account. No claim is required.\n")
+    print(f"{worker.upper()} verified. See the run summary for the URL.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    try:
+        deploy(os.environ.get("WORKER"), os.environ.get("WORKER_NAME"), args.dry_run)
+    except DeploymentError as exc:
+        sys.exit(str(exc))
+    except subprocess.TimeoutExpired:
+        sys.exit("Wrangler timed out. Check the Cloudflare dashboard before retrying.")
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        sys.exit("Could not read the configuration or verify the deployment. Check Wrangler and the Worker response.")

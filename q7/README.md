@@ -17,10 +17,9 @@ npx wrangler deploy
 
 Or run `./deploy.sh` (prompts for `ATTEST_KEY` without echoing it).
 
-For GitHub Actions, set the repository secrets `CLOUDFLARE_ACCOUNT_ID`,
-`CLOUDFLARE_API_TOKEN` and `Q7_ATTEST_KEY`. Manually run **Deploy Q7 or Q8 Worker**
-with `q7` selected. The workflow uses the checked-in Wrangler template and
-prints the deployment URL in the run output.
+For automatic deployment, see the [deployment guide](../deploy/README.md).
+Select `q7` in **Deploy GA8 Worker** or run `python3 deploy/launch.py owner/repository q7`
+from the repository root. Set `Q7_ATTEST_KEY` and the Cloudflare account secrets in Actions.
 
 ## Endpoints
 

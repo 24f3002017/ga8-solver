@@ -3842,7 +3842,7 @@
       case 9:
         return {
           status: "needs_input",
-          note: "Missing Q9 Worker URL + uploaded transcripts (external Cloudflare deploy; not browser-only).",
+          note: "Build and deploy your own unique Q9 skill and transcript server. Sharing a skill or URL with another student risks a score of 0.",
         };
       case 10:
         return {

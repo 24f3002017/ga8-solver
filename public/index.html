@@ -443,10 +443,10 @@
           </tr>
           <tr>
             <td class="qid">Q9</td>
-            <td>TDS lecture transcript search</td>
-            <td class="mode">Starter Kit</td>
-            <td><span class="status-text status-ready">Exported</span></td>
-            <td>357 timestamped JSON transcripts, sanitized Cloudflare Worker, 3-step deploy.</td>
+            <td>Video Finder</td>
+            <td>Manual</td>
+            <td><span class="status-text status-stub">Own deployment required</span></td>
+            <td>Use your own skill and transcript server.</td>
           </tr>
           <tr>
             <td class="qid">Q10</td>
@@ -520,40 +520,8 @@
     </section>
 
     <section>
-      <h2>04 / Q9 Starter Kit (357 Transcripts + Cloudflare Worker)</h2>
-      <p class="muted">
-        All personal keys, account IDs, and deployment URLs are stripped. Run these three steps inside <code>q9/</code>.
-      </p>
-      <div class="steps-list">
-        <div class="step-item">
-          <span class="step-label">STEP 1: Prepare wrangler.toml &amp; create D1 database</span>
-          <div class="code-row">
-            <pre id="q9-step1">cd q9 &amp;&amp; STEP=1 ./deploy.sh
-npx wrangler d1 create ga8-q9-clips
-# Paste the returned database_id into wrangler.toml</pre>
-            <button type="button" data-copy="q9-step1">Copy</button>
-          </div>
-        </div>
-        <div class="step-item">
-          <span class="step-label">STEP 2: Set UPLOAD_KEY secret &amp; deploy Worker</span>
-          <div class="code-row">
-            <pre id="q9-step2">export UPLOAD_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-STEP=2 ./deploy.sh</pre>
-            <button type="button" data-copy="q9-step2">Copy</button>
-          </div>
-        </div>
-        <div class="step-item">
-          <span class="step-label">STEP 3: Upload all 357 pre-exported transcripts</span>
-          <div class="code-row">
-            <pre id="q9-step3">export WORKER_URL="https://ga8-q9-transcript-search.&lt;your-subdomain&gt;.workers.dev"
-STEP=3 ./deploy.sh</pre>
-            <button type="button" data-copy="q9-step3">Copy</button>
-          </div>
-        </div>
-      </div>
-      <p class="muted" style="margin-top: 10px; margin-bottom: 0;">
-        Optional local BM25 search without Cloudflare: <code>python3 q9/search.py "cloud run deploy"</code>.
-      </p>
+      <h2>04 / Q9 Video Finder</h2>
+      <p class="muted">Build and deploy your own unique Q9 skill and transcript server. Sharing a skill or URL with another student risks a score of 0.</p>
     </section>
 
     <section>

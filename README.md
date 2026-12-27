@@ -28,20 +28,6 @@ ga8-solver/
 │   ├── deploy.sh               # Copy config, prompt ATTEST_KEY, deploy
 │   ├── README.md
 │   └── test_q8.mjs
-├── q9/
-│   ├── transcripts/            # 357 timestamped lecture transcript JSON files
-│   ├── catalog.json            # Public video catalog
-│   ├── unavailable.json        # 20 unavailable / caption-disabled videos
-│   ├── worker.mjs              # Sanitized Cloudflare Worker template
-│   ├── wrangler.toml.example   # Placeholder config (no credentials/account IDs)
-│   ├── chunks.py               # 75s/55s transcript chunker
-│   ├── upload.py               # Batch uploader (env vars only)
-│   ├── collect.py              # Optional transcript fetcher (env vars only)
-│   ├── search.py               # Local BM25 search CLI
-│   ├── app.py                  # Optional FastAPI reference
-│   ├── SKILL.md                # Sanitized skill template
-│   ├── deploy.sh               # 3-step deploy script
-│   └── README.md
 └── q10/
     ├── solve_q10.py            # <=260-byte all2_c4_s2 + basin_hop PyTorch runner
     ├── GA8_Q10_Colab.ipynb     # Minimal free T4 GPU Colab notebook
@@ -110,20 +96,9 @@ python3 solve_q10.py "<10_CHAR_STRING>" --device auto --out model.json
 
 > Note: `solve_q10.py` reconstructs the exact 260-byte `all2_c4_s2` architecture and `basin_hop` workflow from the workspace's model structure and training scripts (`design.py`, `refine.py`, `larger.py`, `tiniest-brain-starter.py`), as no standalone `all2_c4_s2` / `basin_hop` source script was present in `~/ga8/q10`.
 
-## 5. Q9 Starter Kit (`q9/`)
+## 5. Q9 Video Finder
 
-Includes all 357 pre-exported timestamped transcripts and a sanitized Cloudflare Worker template. See `q9/README.md` for full details:
-
-```bash
-cd q9
-STEP=1 ./deploy.sh
-npx wrangler d1 create ga8-q9-clips
-# paste database_id into wrangler.toml
-export UPLOAD_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-STEP=2 ./deploy.sh
-export WORKER_URL="https://ga8-q9-transcript-search.<your-subdomain>.workers.dev"
-STEP=3 ./deploy.sh
-```
+Build and deploy your own unique Q9 skill and transcript server. Sharing a skill or URL with another student risks a score of 0.
 
 ## 6. Static Portal and Cloudflare Pages (`public/`)
 
@@ -135,7 +110,7 @@ python3 -m http.server 8000
 # Open http://localhost:8000/
 ```
 
-`public/index.html` includes the loader, question coverage, Q7/Q8/Q9 deploy steps, and links to `privacy.html` and `terms.html`.
+`public/index.html` includes the loader, question coverage, Q7 and Q8 deployment steps, Q9 guidance, and links to `privacy.html` and `terms.html`.
 
 ## Privacy & Ethics
 

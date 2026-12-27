@@ -1,6 +1,4 @@
-import { DeployError, dispatch, github, monitor, openResult } from "./automation.js";
-
-import { appConfig, authorize } from "./authorization.js";
+import { DeployError, dispatch, github, monitor, normalizeRepo, openResult } from "./automation.js";
 
 const el = id => document.getElementById(id);
 const questions = ["q6", "q7", "q8"];
@@ -13,7 +11,7 @@ if (selection && window.opener) {
     el(q).checked = requested.has(q);
     el(q + "-key").disabled = !requested.has(q);
   }
-  // The exam gets a one-way result channel. Detach before any authorization.
+  // The exam gets a one-way result channel. Detach before any token entry.
   const channel = new MessageChannel();
   window.opener.postMessage({ type: "ga8-deployment-ready" }, EXAM_ORIGIN, [channel.port2]);
   window.opener = null;
@@ -26,13 +24,14 @@ function reportToExam(message) {
   examChannel.close();
   examChannel = null;
 }
+
 const progress = text => { el("status").textContent = text; };
 const fail = err => progress(err instanceof DeployError ? err.message : "Deployment interrupted. Check GitHub before retrying.");
 let run;
-let app;
 const suggested = "ga8-" + crypto.randomUUID().slice(0, 8);
-el("repo").value = suggested;
 el("prefix").value = suggested;
+el("repo").placeholder = "your-username/" + suggested;
+el("create-repo-link").href = "https://github.com/new?name=" + encodeURIComponent(suggested) + "&visibility=private";
 
 function take(id) {
   const field = el(id);
@@ -42,19 +41,10 @@ function take(id) {
 }
 
 function clearSecrets() {
+  el("token").value = "";
   for (const id of questions.map(q => q + "-key")) el(id).value = "";
 }
 window.addEventListener("pagehide", clearSecrets);
-
-// Check availability before inviting anyone to enter attestation keys.
-appConfig().then(config => {
-  app = config;
-  el("configure").hidden = false;
-  progress("");
-}).catch(err => {
-  fail(err);
-  reportToExam({ type: "unavailable" });
-});
 
 for (const q of questions) {
   el(q).addEventListener("change", () => {
@@ -67,11 +57,13 @@ async function showResult(bytes) {
   const result = await openResult(run, bytes);
   el("claim").href = result.claim;
   const urls = {};
+  el("urls").replaceChildren();
   for (const q of run.questions) {
     urls[q] = result.urls[q];
     const line = document.createElement("p");
     line.textContent = q.toUpperCase() + "  " + result.urls[q];
     const copy = document.createElement("button");
+    copy.type = "button";
     copy.textContent = "Copy URL";
     copy.addEventListener("click", async () => {
       try {
@@ -101,27 +93,39 @@ el("deploy-button").addEventListener("click", async () => {
     progress("Review and accept Cloudflare’s terms before creating a temporary preview.");
     return;
   }
-  const name = el("repo").value.trim();
+  let repo;
+  try {
+    repo = normalizeRepo(el("repo").value);
+  } catch (err) {
+    fail(err);
+    el("repo").focus();
+    return;
+  }
   const prefix = el("prefix").value.trim();
-  if (!/^ga8-[a-z0-9-]{3,54}$/.test(name) || !/^[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?$/.test(prefix)) {
-    progress("Use a repository name starting with ga8- and a Worker prefix with lowercase letters, digits and hyphens.");
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?$/.test(prefix)) {
+    progress("Use a Worker prefix with lowercase letters, digits and hyphens (up to 59 characters).");
+    el("prefix").focus();
+    return;
+  }
+  const rawToken = el("token").value.trim();
+  if (!rawToken) {
+    progress("Paste your fine-grained GitHub token before deploying.");
+    el("token").focus();
     return;
   }
   const button = el("deploy-button");
   button.disabled = true;
   el("configure").inert = true;
   const keys = {};
-  let gh;
   try {
-    const grant = await authorize(app, name, el("installed").checked, progress);
-    const repository = grant.repo;
-    gh = github(grant.token);
-    el("repository").href = "https://github.com/" + repository;
-    el("repository").hidden = false;
+    const token = take("token").trim();
+    const gh = github(token);
     for (const q of chosen) keys[q] = take(q + "-key");
-    run = await dispatch(gh, repository, chosen, keys, prefix, progress);
+    run = await dispatch(gh, repo, chosen, keys, prefix, progress);
+    el("repository").href = "https://github.com/" + run.repo;
+    el("repository").hidden = false;
     el("configure").hidden = true;
-    el("run").href = "https://github.com/" + repository + "/actions/runs/" + run.id;
+    el("run").href = "https://github.com/" + run.repo + "/actions/runs/" + run.id;
     el("run").hidden = false;
     await showResult(await monitor(gh, run, progress));
   } catch (err) {
@@ -134,7 +138,6 @@ el("deploy-button").addEventListener("click", async () => {
       button.disabled = !!run;
     }
   } finally {
-    if (gh) await gh("/installation/token", "DELETE").catch(() => {});
     el("configure").inert = false;
     clearSecrets();
     for (const q of chosen) delete keys[q];

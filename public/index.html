@@ -526,11 +526,12 @@
 
     <section>
       <h2>05 / Deploy your Q6, Q7 or Q8 Worker</h2>
-      <p>Deploy the ledger, Merkle vault or Codebreaker from a private GitHub repository created for you.
+      <p>Deploy the ledger, Merkle vault or Codebreaker from your own private GitHub repository.
         The deployment page verifies your Worker URLs and gives you a Cloudflare claim link.
         Claim the temporary account within 60 minutes.</p>
-      <p class="muted">You’ll need your own GitHub account, one GitHub App authorization and the selected questions’
-        attestation keys. Keep the deployment tab separate from the exam.</p>
+      <p class="muted">You’ll need your own private GitHub repository, one short-lived fine-grained GitHub token
+        scoped to only that repository, and the selected questions’ attestation keys. No GitHub App, Cloudflare
+        API token, or terminal is required. Keep the deployment tab separate from the exam.</p>
       <div class="btn-bar">
         <a class="btn primary" href="./deploy/" target="_blank" rel="noopener noreferrer">Start browser deployment</a>
         <a class="btn" href="https://github.com/24f3002017/ga8-solver/blob/main/deploy/README.md">Deployment guide</a>

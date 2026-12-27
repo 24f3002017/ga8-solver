@@ -90,7 +90,11 @@ def launch(repo, worker, branch, name, token):
     inputs = {"worker": worker}
     if name:
         inputs["worker_name"] = name
-    response = request(f"{api}/workflows/{WORKFLOW}/dispatches", token, {"ref": branch, "inputs": inputs})
+    response = request(
+        f"{api}/workflows/{WORKFLOW}/dispatches",
+        token,
+        {"ref": branch, "inputs": inputs, "return_run_details": True},
+    )
     run_id = response.get("workflow_run_id")
     if type(run_id) is not int or run_id < 1:
         raise LaunchError("No run ID returned. Check the Actions tab before retrying.")

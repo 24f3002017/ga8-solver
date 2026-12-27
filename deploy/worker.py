@@ -13,7 +13,7 @@ import tempfile
 import time
 import tomllib
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVICES = {"q7": "ga8-q7-merkle-vault", "q8": "ga8-q8-codebreaker"}
@@ -71,12 +71,20 @@ def verify(worker, url, key):
     opener = build_opener(NoRedirect())
 
     def read(path):
-        with opener.open(url + path, timeout=8) as response:
+        # Cloudflare rejects urllib's default User-Agent on temporary workers.dev hosts (HTTP 403 / 1010).
+        req = Request(
+            url + path,
+            headers={
+                "Accept": "application/json",
+                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            },
+        )
+        with opener.open(req, timeout=8) as response:
             if response.status != 200 or response.headers.get_content_type() != "application/json":
                 raise DeploymentError("Expected a JSON response from the Worker.")
             return json.loads(response.read(65536))
 
-    for attempt in range(5):
+    for attempt in range(7):
         try:
             if worker == "q6":
                 state = read("/state?run_id=verify-" + secrets.token_hex(12))
@@ -97,8 +105,8 @@ def verify(worker, url, key):
                 raise DeploymentError(f"Worker verification returned HTTP {exc.code}.") from None
         except (URLError, TimeoutError, ConnectionError):
             pass
-        if attempt < 4:
-            time.sleep(2 ** attempt)
+        if attempt < 6:
+            time.sleep(min(2 ** attempt, 10))
     raise DeploymentError("Worker verification timed out. Check the deployment before retrying.")
 
 

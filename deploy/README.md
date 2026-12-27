@@ -1,66 +1,65 @@
 # Deploy your own GA8 Worker
 
-## Browser deployment
+## Browser deployment (single fine-grained token)
 
 Open the [deployment page](https://ga8-solver.pages.dev/deploy/) in a separate
-tab. It creates a private GitHub repository, installs only the selected
-Workers and preview workflow, encrypts the selected keys for GitHub Actions
-and follows the run. No Cloudflare API token or terminal is needed.
+tab (the console helper opens it automatically when Q6–Q8 URLs are empty). It
+installs only the selected Workers and preview workflow into your private
+repository, encrypts your attestation keys for GitHub Actions, triggers and
+monitors the workflow run, verifies each Worker, and returns the Cloudflare
+claim link. No GitHub App, Cloudflare API token, terminal command, or second
+GitHub token is needed.
 
-1. Choose Q6, Q7 or Q8, enter your own attestation keys, and review the
-   Cloudflare preview terms. Leave the suggested repository and Worker names
-   or customize them.
-2. Click **Authorize on GitHub and deploy**. Allow the popup. For a first
-   deployment, install the GitHub App on your personal account and approve
-   its authorization. Use **Only select repositories** and leave unrelated
-   repositories unchecked. Cancel if GitHub requires broader access.
-   If already installed, tick the corresponding box before starting.
-3. Leave the tab open. The App creates the private repository, installs the
-   workflow and starts deployment. The page polls the run, verifies the
-   result and opens the encrypted receipt. If the browser blocks the download,
-   select the encrypted file from the linked run in the same tab.
-4. Claim your temporary Cloudflare account within 60 minutes of creation.
-   Only the initiating tab holds the private receipt key. Closing it before
-   opening the receipt requires a new deployment. You can uninstall the
-   GitHub App once you have the URLs and claim link.
+### 1. Create a private repository
 
-No personal access token, Cloudflare API token, terminal command or manual
-repository setup is needed for this flow. If the deployment page reports that
-authorization is unavailable, the site owner must activate the App first.
+Create a new **Private** repository in your personal GitHub account (leave it
+empty or initialize it with a README).
 
-## One-time GitHub App activation for the site owner
+> **Limitation — why automatic repository creation is not used:** GitHub does
+> not allow a single fine-grained personal access token to both create a brand-new
+> repository and restrict itself to that one repository. Enabling automatic
+> creation (`Repository creation: write` or `Administration: write`) alongside
+> `Contents`, `Workflows`, `Actions`, and `Secrets` write would require
+> **All repositories** access. Creating the private repository first keeps your
+> single token strictly limited to that one repository.
 
-The browser uses a same-origin Pages Function at `/deploy/auth`. The existing
-Pages project, static directory and domain stay in place. GitHub App registration
-and secret provisioning are operator tasks, not student steps.
+### 2. Create one fine-grained GitHub token
 
-- Register a GitHub App installable on other accounts. Set the callback URL to
-  `https://ga8-solver.pages.dev/deploy/authorized` and enable **Request
-  user authorization (OAuth) during installation**. Enable expiring user
-  tokens. No webhooks or event subscriptions are needed.
-- Grant repository **Repository creation, Contents, Workflows, Actions and
-  Secrets** read/write and the mandatory Metadata read permission. Do not
-  request Administration, organization or unrelated account permissions.
-  The broker rejects all-repository installations. GitHub grants an App
-  access to repositories it creates when installed with selected access.
-  [GitHub App installation permissions](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps)
-- Supply `GA8_APP_SLUG` and `GA8_APP_CLIENT_ID` to the Pages Function. Supply
-  `GA8_APP_CLIENT_SECRET` and `GA8_APP_PRIVATE_KEY` as encrypted runtime
-  secrets. Use an unencrypted PKCS#8 PEM representation of the GitHub App
-  signing key inside the secret binding. Do not commit either secret.
-- The broker exchanges the one-use authorization code, checks the user and
-  personal installation, creates a private repository, and requests an
-  installation token restricted to its ID. It attempts to revoke the user
-  grant after the exchange. The browser revokes the installation token after
-  monitoring. Tokens are never persisted by the deployment page.
-- Check `/deploy/auth` for a JSON response containing only the App slug and
-  client ID. Test with a dedicated account and dummy keys before inviting
-  students. A missing configuration returns HTTP 503. If the endpoint returns
-  HTML, the Pages build did not pick up the Function.
+Open [GitHub fine-grained tokens](https://github.com/settings/personal-access-tokens/new)
+and create a short-lived token (e.g., 1–7 days expiry):
+
+- **Resource owner:** your personal GitHub account
+- **Repository access:** **Only select repositories** → choose only the new private repository
+- **Repository permissions:**
+  - **Actions:** Read and write
+  - **Contents:** Read and write
+  - **Secrets:** Read and write
+  - **Workflows:** Read and write
+  - *(Metadata: Read-only is added automatically by GitHub)*
+
+Classic tokens (`ghp_...`) are rejected to prevent overly broad access.
+
+### 3. Deploy and claim
+
+1. Enter your private repository (`owner/repo` or full `https://github.com/owner/repo` URL), paste the fine-grained token (`github_pat_...`), select Q6, Q7 or Q8, enter your attestation keys, and accept Cloudflare's preview terms.
+2. Click **Deploy selected Workers** and keep the tab open. The token and keys stay in memory only inside this isolated tab and are cleared immediately after dispatch. Attestation keys are sealed in-browser with libsodium before upload to GitHub Actions Secrets.
+3. The page installs the selected Workers (without overwriting unrelated files), triggers and monitors the exact GitHub Actions run, and opens the encrypted receipt (`preview-result.bin`). If your browser blocks the automatic download, download the encrypted artifact from the linked run and open it in the same tab.
+4. Open **Claim on Cloudflare** within 60 minutes of creation so the temporary account does not expire. When opened from the exam console helper, the verified Worker URLs are sent back to the exam page automatically over a one-way `MessageChannel`.
+5. Delete or revoke your fine-grained GitHub token once deployment finishes.
 
 The browser page uses locally served libsodium and libsodium-wrappers 0.9.0
 for sealed boxes. After changing any Worker, its config or the preview
 workflow, regenerate the public bundle with `python3 deploy/build_browser.py`.
+
+### Troubleshooting
+
+- **HTTP 401 (Invalid or expired token):** Confirm you pasted the full, unexpired `github_pat_...` value.
+- **HTTP 403 (Insufficient permissions):** Ensure the token grants **Read and write** for **Actions**, **Contents**, **Secrets**, and **Workflows** on the selected repository.
+- **HTTP 403 / 429 (Rate limit):** Wait until the reset window shown in the error message.
+- **HTTP 404 (Repository not found):** Verify `owner/repo` and confirm the repository is selected under **Only select repositories**.
+- **Public or foreign repository rejected:** Only private repositories owned by the same personal account as the token are accepted.
+- **Existing files detected:** Use a new empty private repository so unrelated files are never overwritten.
+- **Workflow failed or timed out:** Follow the linked GitHub Actions run URL to inspect the failed step before retrying.
 
 ## Permanent account deployment
 

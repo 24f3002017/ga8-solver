@@ -89,7 +89,10 @@ class DeploymentTests(unittest.TestCase):
     def test_worker_verification(self, sleep):
         for question in ("q6", "q7", "q8"):
             @contextmanager
-            def response(url, timeout):
+            def response(req, timeout):
+                url = req.full_url if hasattr(req, "full_url") else req
+                if hasattr(req, "get_header"):
+                    self.assertIn("Mozilla/5.0", req.get_header("User-agent") or "")
                 if "/attest?" in url:
                     nonce = url.split("nonce=")[1]
                     payload = {"proof": hmac.new(b"test", nonce.encode(), hashlib.sha256).hexdigest()}
@@ -111,7 +114,7 @@ class DeploymentTests(unittest.TestCase):
                 opener.open.side_effect = URLError("temporary")
                 with self.assertRaisesRegex(worker.DeploymentError, "timed out"):
                     worker.verify(question, URL, "test")
-        self.assertEqual(sleep.call_count, 12)
+        self.assertEqual(sleep.call_count, 18)
 
 
 class LauncherTests(unittest.TestCase):
@@ -129,7 +132,8 @@ class LauncherTests(unittest.TestCase):
         result = launch.launch("student/vault", "q7", "main", "student-vault", "mock")
         self.assertEqual(result, URL)
         self.assertEqual(request.call_args_list[0].args[2],
-                         {"ref": "main", "inputs": {"worker": "q7", "worker_name": "student-vault"}})
+                         {"ref": "main", "inputs": {"worker": "q7", "worker_name": "student-vault"},
+                          "return_run_details": True})
         self.assertIn("/runs/73", request.call_args_list[1].args[0])
         self.assertIn("/artifacts/41/zip", request.call_args_list[-1].args[0])
 

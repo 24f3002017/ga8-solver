@@ -115,7 +115,13 @@ def nudge(x: torch.Tensor) -> torch.Tensor:
 # Exam-compatible runtime & metric verification
 # ---------------------------------------------------------------------------
 def model_size_bytes(model: dict) -> int:
+    """Grader byte count: each tensor costs ceil(count * bits / 8) + 4 bytes."""
     return sum(math.ceil(len(t["data"]) * t["bits"] / 8) + 4 for t in model["tensors"].values())
+
+
+def serialize_model(model: dict) -> str:
+    """Compact exam JSON: no whitespace or extra metadata."""
+    return json.dumps(model, separators=(",", ":"), ensure_ascii=False)
 
 
 def model_macs(model: dict) -> int:
@@ -717,20 +723,33 @@ def main():
         device=device,
     )
 
-    out_path = Path(args.out)
-    out_path.write_text(json.dumps(best_model, separators=(",", ":")))
-
     final_bytes = model_size_bytes(best_model)
+    final_layers = len(best_model["layers"])
     final_macs = model_macs(best_model)
     mean_acc, min_acc, max_acc = evaluate_exported(best_model, xt, yt, trials=5)
-    print("\n=== Final Verification ===")
-    print(f"Saved:    {out_path.resolve()}")
-    print(f"Bytes:    {final_bytes} / 260")
-    print(f"Layers:   {len(best_model['layers'])} / 24")
-    print(f"MACs:     {final_macs:,} / 300,000")
-    print(f"Accuracy: mean={mean_acc:.2%} | min={min_acc:.2%} | max={max_acc:.2%} (target >= 95%)")
+    payload = serialize_model(best_model)
+    file_bytes = len(payload.encode("utf-8"))
+
+    print("\n=== Final Verification (before writing model.json) ===")
+    print(f"Byte size:    {final_bytes} / 260 bytes (grader packed-tensor formula)")
+    print(f"JSON on disk: {file_bytes:,} bytes (compact JSON container, not the grader byte count)")
+    print(f"Layer count:  {final_layers} / 24")
+    print(f"MAC count:    {final_macs:,} / 300,000")
+    print(f"Accuracy:     mean={mean_acc:.2%} | min={min_acc:.2%} | max={max_acc:.2%} (target >= 95%)")
+
+    assert final_bytes <= 260, (
+        f"Model fails the 260-byte limit: {final_bytes} bytes "
+        f"(layers={final_layers}, MACs={final_macs:,}, accuracy={mean_acc:.2%})"
+    )
+    assert final_layers <= 24, f"Model exceeds 24 layers: {final_layers}"
+    assert final_macs <= 300_000, f"Model exceeds 300,000 MACs: {final_macs:,}"
     if mean_acc < 0.95:
-        print("Tip: Try another --seed (e.g. 7, 19, 101) or increase --hop-rounds.")
+        print("Warning: validation accuracy is below 95%; try another --seed or more --hop-rounds.")
+
+    out_path = Path(args.out)
+    out_path.write_text(payload, encoding="utf-8")
+    saved_bytes = out_path.stat().st_size
+    print(f"Saved:        {out_path.resolve()} ({saved_bytes:,} bytes on disk)")
 
 
 if __name__ == "__main__":

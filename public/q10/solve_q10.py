@@ -209,11 +209,12 @@ def eval_model_batches(model: dict, val_batches: list[torch.Tensor], yt: torch.T
 @torch.no_grad()
 def evaluate_exported(model: dict, xt: torch.Tensor, yt: torch.Tensor, trials: int = 5):
     tensors = export_tensors(model, xt.device)
-    accs = []
+    counts = []
     for _ in range(trials):
         logits = run_exported_tensors(model, tensors, nudge(xt))
-        accs.append(float((logits.argmax(1) == yt).float().mean().item()))
-    return sum(accs) / len(accs), min(accs), max(accs)
+        counts.append((logits.argmax(1) == yt).sum().item())
+    n = len(yt)
+    return sum(counts) / (trials * n), min(counts) / n, max(counts) / n
 
 
 # ---------------------------------------------------------------------------
@@ -464,31 +465,31 @@ def train_astra(net, teacher, x, y, val_batches, yt, args):
 
 
 @torch.no_grad()
-def refine_astra_dense(model, val_batches, yt, iterations, target_acc):
-    """Try all other signed 2-bit values at each coordinate on fixed validation draws."""
+def refine_astra_dense(model, val_batches, yt, iterations):
+    """Accept a single weight change only if mean accuracy rises and the minimum holds."""
     if iterations <= 0:
         return model
-    print(f"\n[Stage 3] Astra dense coordinate descent ({iterations} coordinates)...", flush=True)
+    print(f"\n[Stage 3] Astra dense coordinate descent ({iterations} coordinates, "
+          f"{len(val_batches)} fixed draws)...", flush=True)
     weights = export_tensors(model, yt.device)
     features = torch.cat([
         fwd_layers_weights(model["layers"], weights, batch, end=-1).flatten(1)
         for batch in val_batches
     ])
-    labels = yt.repeat(len(val_batches))
+    labels = yt.unsqueeze(0)
     dense = model["tensors"]["d"]
     data = dense["data"].copy()
     scale = dense["scale"]
     head = weights["d"]
-    # Each batch has the same size, so counting correct predictions compares
-    # the mean exactly, including ties, without rounding floating-point scores.
-    def correct():
-        return int((F.linear(features, head).argmax(1) == labels).sum().item())
+    # Equal batch sizes let us compare mean and minimum exactly using counts.
+    def score():
+        predictions = F.linear(features, head).argmax(1).view(len(val_batches), -1)
+        counts = (predictions == labels).sum(dim=1)
+        return counts.sum().item(), counts.min().item()
 
-    best = correct()
+    best_total, best_min = score()
     accepted = 0
     for step in range(iterations):
-        if best / len(labels) >= target_acc:
-            break
         index = step % len(data)
         row, col = divmod(index, head.size(1))
         old = data[index]
@@ -496,15 +497,15 @@ def refine_astra_dense(model, val_batches, yt, iterations, target_acc):
             if value == old:
                 continue
             head[row, col] = value * scale
-            score = correct()
-            if score > best:
-                best = score
+            total, minimum = score()
+            if total > best_total and minimum >= best_min:
+                best_total, best_min = total, minimum
                 data[index] = value
         head[row, col] = data[index] * scale
         accepted += int(data[index] != old)
         if (step + 1) % 48 == 0 or step + 1 == iterations:
             print(f"  dense {step + 1}/{iterations} | accepted={accepted} | "
-                  f"mean={best / len(labels):.4f}", flush=True)
+                  f"mean={best_total / features.size(0):.4f} | min={best_min / len(yt):.4f}", flush=True)
     return {**model, "tensors": {**model["tensors"], "d": {**dense, "data": data}}}
 
 
@@ -1780,7 +1781,7 @@ def parse_args():
     parser.add_argument("--target-acc", type=float, default=0.95, help="Stop retrying once validation accuracy reaches this.")
     parser.add_argument("--max-attempts", type=int, default=5, help="Maximum seed attempts to reach target accuracy.")
     parser.add_argument("--teacher-steps", type=int, default=4800)
-    parser.add_argument("--student-steps", type=int, default=7500)
+    parser.add_argument("--student-steps", type=int, help="Default 12000 for Astra, 7500 for all2_c4_s2.")
     parser.add_argument("--student-lr", type=float, default=0.022)
     parser.add_argument("--student-polish-steps", type=int, default=300)
     parser.add_argument("--hop-rounds", type=int, default=8)
@@ -1800,6 +1801,8 @@ def parse_args():
     parser.add_argument("--deep-polish-lr", type=float, default=0.002, help="Lower pure_polish LR for deep polish.")
     parser.add_argument("--skip-teacher", action="store_true", help="Train student without teacher distillation.")
     args = parser.parse_args()
+    if args.student_steps is None:
+        args.student_steps = 12000 if args.arch == "astra" else 7500
     if args.coord_iters is None:
         args.coord_iters = 480 if args.arch == "astra" else 160
     return args
@@ -1833,12 +1836,18 @@ def main():
     torch.manual_seed(args.seed)
     teacher = None if args.skip_teacher else train_teacher(x, y, xt, yt, args.teacher_steps, device)
 
-    overall_model = None
-    overall_mean = -1.0
-    overall_low = 0.0
+    best_payload = None
+    best_scores = (-1.0, 0.0, 0.0)
     attempts = max(1, args.max_attempts)
 
     val_batches = make_val_batches(xt, trials=5, seed=841)
+    if args.arch == "astra" and args.coord_iters > 0:
+        # Reuse the same search draws across seeds, separate from Stage 2 and fresh validation.
+        dense_batches = [
+            batch
+            for seed in (842, 843, 844)
+            for batch in make_val_batches(xt, trials=5, seed=seed)
+        ]
     for attempt in range(1, attempts + 1):
         attempt_seed = args.seed + (attempt - 1) * args.seed_stride
         torch.manual_seed(attempt_seed)
@@ -1863,7 +1872,8 @@ def main():
         if args.arch == "astra":
             assert initial_bytes == 260
             best_model = train_astra(student, teacher, x, y, val_batches, yt, args)
-            best_model = refine_astra_dense(best_model, val_batches, yt, args.coord_iters, args.target_acc)
+            if args.coord_iters > 0:
+                best_model = refine_astra_dense(best_model, dense_batches, yt, args.coord_iters)
         else:
             best_model, _ = train_student(
                 student,
@@ -1889,28 +1899,28 @@ def main():
                 )
             best_model = iterative_polish_refine(best_model, teacher, x, y, xt, yt, args, device)
 
-        mean_acc, low_acc, high_acc = eval_model_batches(best_model, val_batches, yt)
+        # Score the exact payload on independent draws before deciding whether to retry.
+        payload = serialize_model(best_model)
+        mean_acc, low_acc, high_acc = evaluate_exported(json.loads(payload), xt, yt, trials=10)
         print(
-            f"Attempt {attempt} result | seed={attempt_seed} | "
+            f"Attempt {attempt} fresh validation (10 draws) | seed={attempt_seed} | "
             f"mean={mean_acc:.2%} min={low_acc:.2%} max={high_acc:.2%} | target={args.target_acc:.2%}",
             flush=True,
         )
-        if strictly_better(mean_acc, low_acc, overall_mean, overall_low):
-            overall_model = best_model
-            overall_mean, overall_low = mean_acc, low_acc
+        if strictly_better(mean_acc, low_acc, best_scores[0], best_scores[1]):
+            best_payload = payload
+            best_scores = (mean_acc, low_acc, high_acc)
         if mean_acc >= args.target_acc:
             print(f"Target accuracy {args.target_acc:.2%} reached on attempt {attempt} (seed={attempt_seed}).", flush=True)
             break
         if attempt < attempts:
             print(f"Target not reached; retrying with next seed...", flush=True)
 
-    assert overall_model is not None
-    final_bytes = model_size_bytes(overall_model)
-    final_layers = len(overall_model["layers"])
-    final_macs = model_macs(overall_model)
-    payload = serialize_model(overall_model)
-    # Verify the exact JSON payload on fresh augmentations outside checkpoint selection.
-    exported = json.loads(payload)
+    assert best_payload is not None
+    exported = json.loads(best_payload)
+    final_bytes = model_size_bytes(exported)
+    final_layers = len(exported["layers"])
+    final_macs = model_macs(exported)
     for name, tensor in exported["tensors"].items():
         bits = tensor["bits"]
         limit = 2 ** (bits - 1)
@@ -1920,8 +1930,8 @@ def main():
             type(value) is int and (value in (-1, 1) if bits == 1 else -limit <= value < limit)
             for value in tensor["data"]
         ), f"Invalid {bits}-bit values in {name}"
-    mean_acc, min_acc, max_acc = evaluate_exported(exported, xt, yt, trials=5)
-    file_bytes = len(payload.encode("utf-8"))
+    mean_acc, min_acc, max_acc = best_scores
+    file_bytes = len(best_payload.encode("utf-8"))
 
     print("\n=== Final Verification (before writing model.json) ===")
     print(f"Byte size:    {final_bytes} / 260 bytes (grader packed-tensor formula)")
@@ -1932,6 +1942,7 @@ def main():
 
     if args.arch == "astra":
         assert final_bytes == 260, f"Astra must occupy exactly 260 bytes, got {final_bytes}"
+        assert final_layers == 7 and final_macs == 18_624, "Unexpected Astra architecture"
     assert final_bytes <= 260, (
         f"Model fails the 260-byte limit: {final_bytes} bytes "
         f"(layers={final_layers}, MACs={final_macs:,}, accuracy={mean_acc:.2%})"
@@ -1942,7 +1953,7 @@ def main():
         print(f"Warning: fresh validation is below target {args.target_acc:.0%} after {attempt} attempt(s).")
 
     out_path = Path(args.out)
-    out_path.write_text(payload, encoding="utf-8")
+    out_path.write_text(best_payload, encoding="utf-8")
     saved_bytes = out_path.stat().st_size
     print(f"Saved:        {out_path.resolve()} ({saved_bytes:,} bytes on disk)")
 

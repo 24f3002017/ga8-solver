@@ -13,12 +13,37 @@ from urllib.error import HTTPError, URLError
 from zipfile import ZipFile
 
 import launch
+import preview
 import worker
 
 URL = "https://student-vault.example.workers.dev"
 
 
 class DeploymentTests(unittest.TestCase):
+    def test_browser_bundle(self):
+        data = json.loads((worker.ROOT / "public/deploy/bundle.json").read_text())
+        self.assertEqual(set(data), {
+            ".github/workflows/deploy-preview.yml", "deploy/preview.py", "deploy/worker.py",
+            "q6/worker.js", "q7/worker.mjs", "q8/worker.mjs",
+            "q6/wrangler.toml.example", "q7/wrangler.toml.example", "q8/wrangler.toml.example",
+        })
+        for name, content in data.items():
+            self.assertEqual(content, (worker.ROOT / name).read_text(), name)
+
+    def test_preview_result_is_sealed(self):
+        with TemporaryDirectory() as temp:
+            env = {"RUNNER_TEMP": temp, "QUESTIONS": "q6,q8", "PREFIX": "student",
+                   "RECIPIENT": "A" * 43 + "=", "Q6_ATTEST_KEY": "mock6", "Q8_ATTEST_KEY": "mock8"}
+            claim = "https://dash.cloudflare.com/claim-preview?claimToken=dummy"
+            with patch.dict(os.environ, env, clear=True), patch.object(preview, "deploy") as deploy, \
+                    patch.object(preview, "seal", return_value=b"sealed") as seal:
+                deploy.side_effect = [None, None, (URL, claim), (URL, claim)]
+                preview.run()
+                self.assertEqual([c.args[2] for c in deploy.call_args_list], [True, True, False, False])
+                self.assertEqual(seal.call_args.args[0], {"urls": {"q6": URL, "q8": URL}, "claim": claim})
+                self.assertEqual((Path(temp) / "preview-result.bin").read_bytes(), b"sealed")
+                self.assertNotIn("ATTEST_KEY", os.environ)
+
     def test_missing_q6(self):
         with TemporaryDirectory() as temp, patch.object(worker, "ROOT", Path(temp)):
             root = Path(temp, "q6")

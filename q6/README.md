@@ -1,9 +1,9 @@
 # Q6 ledger deployment
 
-**The Q6 Worker implementation is missing.** This directory contains a
-Wrangler template for a separately supplied `worker.js` exporting `StateDO`
-and using `env.STATE`. Match the entry point, bindings and migrations in
-`wrangler.toml.example` to your implementation. Keep secrets out of the config.
+The included `worker.js` exports `StateDO` and uses `env.STATE`. Each run
+has its own SQLite-backed Durable Object. One synchronous transaction stores
+the operation key and updates the balance. Replaying a key returns the
+current balance of its original account, even if the replay changes the payload.
 
 The existing helper expects these routes at the Worker base URL.
 
@@ -14,10 +14,10 @@ The existing helper expects these routes at the Worker base URL.
 - `GET /attest?nonce=…` returns `proof`, the lowercase hexadecimal HMAC-SHA256
   of the UTF-8 nonce using the UTF-8 `ATTEST_KEY`.
 
-Supply persistent, isolated ledger state, atomic duplicate handling and
-browser-compatible CORS for the required routes. The workflow checks only
-`/state` and `/attest`. It cannot confirm the ledger's write semantics.
+Run `node q6/test_worker.mjs` with Node 22.19+ for local tests of concurrent
+replays, run isolation, persistence, validation and HMAC. Deployment verification
+checks `/state` and `/attest` without writing ledger operations.
 
-Once you have the implementation, follow the [deployment guide](../deploy/README.md)
-with `q6` selected and `Q6_ATTEST_KEY` configured. Use the verified URL as the
-Q6 `workerUrl`.
+Use the [browser deployment page](https://ga8-solver.pages.dev/deploy/) with
+Q6 selected, or follow the [account deployment guide](../deploy/README.md)
+with `Q6_ATTEST_KEY` configured. Use the verified URL as the Q6 `workerUrl`.

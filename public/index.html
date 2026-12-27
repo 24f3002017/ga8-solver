@@ -424,8 +424,8 @@
             <td class="qid">Q6</td>
             <td>Idempotent ledger &amp; HMAC attest</td>
             <td class="mode">Browser + Worker</td>
-            <td><span class="status-text status-stub">Bring your Worker</span></td>
-            <td>Deployment requires your own ledger implementation with <code>/state</code>, <code>/apply</code> and <code>/attest</code>.</td>
+            <td><span class="status-text status-ready">Implemented</span></td>
+            <td>SQLite ledger with isolated runs, duplicate protection and HMAC attestation.</td>
           </tr>
           <tr>
             <td class="qid">Q7</td>
@@ -526,59 +526,15 @@
 
     <section>
       <h2>05 / Deploy your Q6, Q7 or Q8 Worker</h2>
-      <p>Use your own GitHub repository and Cloudflare account. The workflow builds the Worker,
-        deploys it and checks its attestation before returning a URL. No claim step is needed.</p>
-      <div class="steps-list">
-        <div class="step-item">
-          <strong>One-time setup</strong>
-          <ol>
-            <li>Copy the <a href="https://github.com/24f3002017/ga8-solver">solver repository</a>
-              into a private repository you control and enable Actions. You can use a separate repository for each Worker.</li>
-            <li>Register a <code>workers.dev</code> subdomain in Cloudflare. Create a Workers edit token
-              limited to your account.</li>
-            <li>In your repository, open Settings → Secrets and variables → Actions. Add
-              <code>CLOUDFLARE_ACCOUNT_ID</code>, <code>CLOUDFLARE_API_TOKEN</code> and the
-              selected question’s attestation key as repository secrets. Keep keys out of this page and the exam console.</li>
-          </ol>
-          <p class="muted">Q6 requires your own ledger Worker. Q7 and Q8 include compatible Workers.
-            <a href="https://github.com/24f3002017/ga8-solver/blob/main/deploy/README.md">Setup and troubleshooting</a></p>
-        </div>
-        <div class="step-item">
-          <div class="grid-form">
-            <div>
-              <label for="worker-repo">Your GitHub repository</label>
-              <input id="worker-repo" type="text" placeholder="owner/repository" autocomplete="off" spellcheck="false" />
-            </div>
-            <div>
-              <label for="worker-question">Question</label>
-              <select id="worker-question">
-                <option value="q7">Q7 · Merkle Vault</option>
-                <option value="q8">Q8 · Codebreaker</option>
-                <option value="q6">Q6 · Ledger</option>
-              </select>
-            </div>
-            <div>
-              <label for="worker-name">Worker name (optional)</label>
-              <input id="worker-name" type="text" placeholder="Use repository default" maxlength="63" autocomplete="off" />
-            </div>
-          </div>
-          <p id="worker-status" aria-live="polite"></p>
-          <div id="worker-actions" hidden>
-            <a class="btn primary" id="worker-workflow" target="_blank" rel="noopener noreferrer">Open GitHub Actions</a>
-            <a class="btn" id="worker-secrets" target="_blank" rel="noopener noreferrer">Configure repository secrets</a>
-            <p>Choose <strong>Run workflow</strong> on GitHub. Select the question and enter the optional name above.
-              Follow the run and copy the verified URL from its summary.</p>
-            <p class="muted">For automatic dispatch, monitoring and URL retrieval, run this command from your checkout
-              with Python 3.11+. The terminal prompts privately for a fine-grained GitHub token scoped to this repository
-              with Actions read/write access.</p>
-            <div class="code-row">
-              <pre id="worker-command"></pre>
-              <button type="button" data-copy="worker-command">Copy</button>
-            </div>
-          </div>
-        </div>
+      <p>Deploy the ledger, Merkle vault or Codebreaker from a private GitHub repository created for you.
+        The deployment page verifies your Worker URLs and gives you a Cloudflare claim link.
+        Claim the temporary account within 60 minutes.</p>
+      <p class="muted">You’ll need your own GitHub account, two fine-grained tokens and the selected questions’
+        attestation keys. Keep the deployment tab separate from the exam.</p>
+      <div class="btn-bar">
+        <a class="btn primary" href="./deploy/" target="_blank" rel="noopener noreferrer">Start browser deployment</a>
+        <a class="btn" href="https://github.com/24f3002017/ga8-solver/blob/main/deploy/README.md">Deployment guide</a>
       </div>
-      <script src="./worker-deploy.js"></script>
     </section>
 
     <footer>

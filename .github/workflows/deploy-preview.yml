@@ -1,0 +1,58 @@
+name: Deploy GA8 preview
+on:
+  workflow_dispatch:
+    inputs:
+      questions:
+        description: Selected questions in order, comma separated
+        required: true
+        type: string
+      prefix:
+        description: Worker name prefix
+        required: true
+        type: string
+      recipient:
+        description: Ephemeral public key for the encrypted result
+        required: true
+        type: string
+      accepted:
+        description: I accept Cloudflare's terms and privacy policy for a temporary preview
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: ga8-preview
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: inputs.accepted
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22'
+      - name: Install tools without deployment secrets
+        run: npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund wrangler@4.175.0 libsodium-wrappers@0.9.0 libsodium@0.9.0
+      - name: Check and deploy the selected Workers
+        env:
+          QUESTIONS: ${{ inputs.questions }}
+          PREFIX: ${{ inputs.prefix }}
+          RECIPIENT: ${{ inputs.recipient }}
+          Q6_ATTEST_KEY: ${{ secrets.Q6_ATTEST_KEY }}
+          Q7_ATTEST_KEY: ${{ secrets.Q7_ATTEST_KEY }}
+          Q8_ATTEST_KEY: ${{ secrets.Q8_ATTEST_KEY }}
+        run: python3 deploy/preview.py
+      - name: Return encrypted deployment result
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: ${{ runner.temp }}/preview-result.bin
+          if-no-files-found: error
+          archive: false
+          retention-days: 1

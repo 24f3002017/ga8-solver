@@ -1,5 +1,33 @@
 # Deploy your own GA8 Worker
 
+## Browser deployment
+
+Open the [deployment page](https://ga8-solver.pages.dev/deploy/) in a separate
+tab. It creates a private GitHub repository, installs only the selected
+Workers and preview workflow, encrypts the selected keys for GitHub Actions
+and follows the run. No Cloudflare API token or terminal is needed.
+
+1. Create a short-lived fine-grained GitHub token with **Repository creation**
+   write access. The new repository cannot be selected before it exists.
+   Use this token only for creation, then revoke it.
+2. Create a second fine-grained token limited to the new repository, with
+   read/write access to Contents, Workflows, Actions and Secrets. GitHub
+   requires these to install the workflow, dispatch it and set the keys.
+3. Enter the selected questions' attestation keys and accept Cloudflare's
+   terms for a temporary account. The workflow checks each URL and returns an
+   encrypted receipt. Keep the tab open. If browser download restrictions
+   intervene, download the encrypted artifact and select it in the same tab.
+4. Claim the account through Cloudflare within 60 minutes of creation.
+   Only the initiating tab holds the private decryption key. Closing it
+   before opening the result requires a new deployment. Revoke the token
+   after the run. Preview accounts are for temporary use.
+
+The browser page uses locally served libsodium and libsodium-wrappers 0.9.0
+for sealed boxes. After changing any Worker, its config or the preview
+workflow, regenerate the public bundle with `python3 deploy/build_browser.py`.
+
+## Permanent account deployment
+
 Use a private repository you control. Each repository can host one or more
 Workers. The workflow deploys one question per run to your own Cloudflare
 account. It does not use a temporary account, so there is no claim link.
@@ -15,7 +43,7 @@ account. It does not use a temporary account, so there is no claim link.
    `qN/wrangler.toml.example`. The local `wrangler.toml` is gitignored, so put
    non-secret settings in the checked-in template. Use a standalone Worker
    with a `workers.dev` endpoint, no custom routes and an `ATTEST_KEY` binding.
-   [Q6 needs a ledger implementation](../q6/README.md).
+   [Q6 includes a SQLite ledger](../q6/README.md).
 3. In Cloudflare, register a `workers.dev` subdomain and create an API token
    with **Edit Cloudflare Workers** limited to your account. In your GitHub
    repository under **Settings → Secrets and variables → Actions**, set

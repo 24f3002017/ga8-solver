@@ -102,7 +102,7 @@ def verify(worker, url, key):
     raise DeploymentError("Worker verification timed out. Check the deployment before retrying.")
 
 
-def deploy(worker, override, dry_run):
+def deploy(worker, override, dry_run, *, preview=False):
     config, name = configuration(worker, override)
     temp = Path(os.environ["RUNNER_TEMP"])
     wrangler = temp / "tools/node_modules/.bin/wrangler"
@@ -117,7 +117,11 @@ def deploy(worker, override, dry_run):
         env.pop("CLOUDFLARE_API_TOKEN", None)
         env.pop("CLOUDFLARE_ACCOUNT_ID", None)
     else:
-        if not env.get("CLOUDFLARE_API_TOKEN") or not env.get("CLOUDFLARE_ACCOUNT_ID"):
+        if preview:
+            env.pop("CLOUDFLARE_API_TOKEN", None)
+            env.pop("CLOUDFLARE_ACCOUNT_ID", None)
+            command.append("--temporary")
+        elif not env.get("CLOUDFLARE_API_TOKEN") or not env.get("CLOUDFLARE_ACCOUNT_ID"):
             raise DeploymentError("Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in Actions secrets.")
         if not key:
             raise DeploymentError(f"Set {worker.upper()}_ATTEST_KEY in Actions secrets.")
@@ -136,7 +140,8 @@ def deploy(worker, override, dry_run):
         env["WRANGLER_OUTPUT_FILE_PATH"] = str(output)
         result = subprocess.run(
             command, input=secret_input, text=True, env=env, cwd=config.parent,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=240,
+            stdout=subprocess.PIPE if preview else subprocess.DEVNULL,
+            stderr=subprocess.STDOUT if preview else subprocess.DEVNULL, timeout=240,
         )
         if result.returncode:
             raise DeploymentError("Wrangler failed. Check the Worker config, account permissions and workers.dev setup.")
@@ -144,7 +149,14 @@ def deploy(worker, override, dry_run):
             print(f"{worker.upper()} dry run passed.")
             return
         url = deployed_url(output, name)
+        if preview:
+            # Wrangler prints a bearer claim link. Keep its entire output in memory.
+            claim = re.search(r"Claim URL:\s*(https://dash\.cloudflare\.com/claim-preview\?claimToken=[A-Za-z0-9._~-]+)", result.stdout)
+            if not claim:
+                raise DeploymentError("Cloudflare did not return a supported claim link. Check preview availability.")
     verify(worker, url, key)
+    if preview:
+        return url, claim.group(1)
     (temp / "verified-url.txt").write_text(url + "\n")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         summary.write(f"## {worker.upper()} verified\n\n{url}\n\nDeployed to your account. No claim is required.\n")

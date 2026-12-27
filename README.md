@@ -29,7 +29,7 @@ ga8-solver/
 │   ├── README.md
 │   └── test_q8.mjs
 └── q10/
-    ├── solve_q10.py            # <=260-byte all2_c4_s2 + basin_hop PyTorch runner
+    ├── solve_q10.py            # 260-byte Astra PyTorch runner
     ├── GA8_Q10_Colab.ipynb     # Minimal free T4 GPU Colab notebook
     └── requirements.txt
 ```
@@ -81,7 +81,7 @@ node test_q8.mjs
 
 ## 4. Q10 Quantized PyTorch Runner (`q10/solve_q10.py`)
 
-Trains a fresh 260-byte shared depthwise-separable CNN (`all2_c4_s2`, 15 layers, 129,984 MACs) using teacher distillation, progressive quantization locking, and `basin_hop` refinement (partial-unfreeze restarts + discrete coordinate search).
+The default `--arch astra` trains two quantized convolutions and a 48-feature dense head using teacher distillation, gradual quantization and discrete dense-weight refinement. Use `--arch all2_c4_s2` for the shared depthwise model with basin hopping.
 
 ```bash
 cd q10

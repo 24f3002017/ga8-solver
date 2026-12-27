@@ -1,34 +1,10 @@
 #!/usr/bin/env python3
 """GA8 Q10 ("The tiniest brain") <=260-byte quantized PyTorch runner.
 
-Architecture (`all2_c4_s2` — 260 bytes, 15 layers, 129,984 MACs):
-  - All weights quantized to 2-bit except shared 3x3 depthwise tensor `c` (4-bit)
-    and pointwise biases `mb`, `t` (4-bit).
-  - Shared depthwise-separable block `(c -> m)` reused 3 times (with separate
-    4-bit bias `t` on block 2 for extra expressiveness at only +12 bytes).
-
-Training (`basin_hop` pipeline):
-  1. Train an in-memory teacher CNN (FP32).
-  2. Train `all2_c4_s2` with the proven recipe: the bias tensor `t` starts at
-     3 bits (258 B), Adam lr=0.022, early lock schedule, KL distillation
-     (0.55 CE + 1.8 KL at T=2.0), no qreg, then a 300-step pure-scale polish.
-     The finished checkpoint is losslessly widened to 4-bit `t` (260 B) with
-     doubled integer data and halved scale before Stage 3.
-  3. Stage 3 polishing: repeated partial-unfreeze `basin_hop` restarts,
-     exhaustive 1-opt sweeps, pure-CE `pure_polish` sweeps + targeted low-LR
-     fine-tuning, strict-greedy discrete coordinate search and pairwise
-     `two_opt` coordinate flips. Each greedy search candidate is rolled back
-     unless it strictly improves the best exported checkpoint, and the best
-     checkpoint is restored at each stage boundary.
-  4. Checkpoints already above 92% automatically trigger deeper polishing
-     (extra `basin_hop` rounds and lower-LR `pure_polish` passes) before the
-     retry loop tries a new student seed. Retries continue until validation
-     accuracy reaches `--target-acc` (default 0.95) or `--max-attempts` is
-     exhausted.
-
-Note: Reconstructed from the 260-byte architecture descriptor and the training
-scripts in `~/ga8/q10` (no standalone `all2_c4_s2` / `basin_hop` `.py` file
-existed there). Trains fresh from scratch — contains zero saved answers.
+Astra (default) uses two valid 3x3 convolutions and a 48-feature dense head.
+It trains with teacher distillation, gradually sharpens the quantized weights,
+and refines the exported dense head one integer at a time. Use --arch all2_c4_s2
+for the shared depthwise model with progressive locking and basin hopping.
 
 Usage:
   python3 solve_q10.py "<10_CHAR_STRING>"
@@ -404,6 +380,132 @@ class QuantGrid(nn.Module):
         self.latent.copy_(vals)
         self.fixed.copy_(vals)
         self.frozen.fill_(True)
+
+
+class AstraNet(nn.Module):
+    """Two valid convolutions reduce 14x14 inputs to 12 channels of 2x2 features."""
+
+    def __init__(self):
+        super().__init__()
+        self.tensors = nn.ModuleDict({
+            "a": QuantGrid((6, 1, 3, 3), 4, 0.08),
+            "ab": QuantGrid((6,), 8, 0.01, initial=0.0),
+            "b": QuantGrid((12, 6, 3, 3), 1, 0.19),
+            "bb": QuantGrid((12,), 4, 0.12, initial=0.0),
+            "d": QuantGrid((10, 48), 2, 0.25),
+        })
+        self.layers = [
+            {"op": "conv", "out": 6, "kernel": 3, "pad": 0, "groups": 1, "weight": "a", "bias": "ab"},
+            {"op": "tanh"},
+            {"op": "maxpool", "size": 2},
+            {"op": "conv", "out": 12, "kernel": 3, "pad": 0, "groups": 1, "weight": "b", "bias": "bb"},
+            {"op": "tanh"},
+            {"op": "avgpool", "size": 2},
+            {"op": "dense", "out": 10, "weight": "d"},
+        ]
+
+    def forward(self, x: torch.Tensor, sharpness: float = 0.0) -> torch.Tensor:
+        weights = {k: grid(sharpness) for k, grid in self.tensors.items()}
+        return fwd_layers_weights(self.layers, weights, x)
+
+    def export(self) -> dict:
+        return {"layers": self.layers, "tensors": {k: grid.export() for k, grid in self.tensors.items()}}
+
+
+def train_astra(net, teacher, x, y, val_batches, yt, args):
+    """Anneal from continuous weights to a fully discrete straight-through forward pass."""
+    steps = args.student_steps
+    opt = torch.optim.Adam(net.parameters(), lr=args.student_lr)
+    best = net.export()
+    best_mean, best_low, _ = eval_model_batches(best, val_batches, yt)
+    # Lock the low-bit head first so the convolutions can adapt to its grid.
+    lock_windows = {"d": (0.20, 0.60), "b": (0.30, 0.75), "a": (0.55, 0.85)}
+    print(f"\n[Stage 2] Astra smooth QAT ({steps} steps)...", flush=True)
+    for step in range(1, steps + 1):
+        progress = step / steps
+        sharpness = min(1.0, max(0.0, (progress - 0.15) / 0.65))
+        if step % 20 == 0 or step == steps:
+            for key, grid in net.tensors.items():
+                start, end = lock_windows.get(key, (0.75, 0.95))
+                grid.lock(min(1.0, max(0.0, (progress - start) / (end - start))))
+        opt.param_groups[0]["lr"] = args.student_lr * (0.05 + 0.95 * math.cos(progress * math.pi / 2) ** 2)
+        idx = _cpu_rand_indices(len(x), 128, x.device)
+        images = nudge(x[idx])
+        logits = net(images, sharpness)
+        target = teacher_logits_for(teacher, images)
+        loss = distill_loss(logits, y[idx], target, ce_w=1.0 if teacher is None else 0.55)
+        opt.zero_grad()
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(net.parameters(), 3.0)
+        opt.step()
+        with torch.no_grad():
+            for grid in net.tensors.values():
+                grid.latent.clamp_(-grid.limit, max(1, grid.limit - 1))
+
+        if step % max(1, steps // 20) == 0 or step == steps:
+            candidate = net.export()
+            mean, low, _ = eval_model_batches(candidate, val_batches, yt)
+            if strictly_better(mean, low, best_mean, best_low):
+                best, best_mean, best_low = candidate, mean, low
+            print(f"  step {step}/{steps} | sharpness={sharpness:.2f} | "
+                  f"export={mean:.4f} | best={best_mean:.4f}", flush=True)
+
+    if args.student_polish_steps > 0:
+        units, logs = model_state_tensors(best, x.device)
+        logs = opt_scales_units(
+            best, units, logs, x, y, teacher, 1.0 if teacher is None else 0.55, 1.8,
+            steps=args.student_polish_steps, lr=0.004, batch=256,
+        )
+        candidate = snapshot_model(best, best["tensors"], units, logs)
+        mean, low, _ = eval_model_batches(candidate, val_batches, yt)
+        if strictly_better(mean, low, best_mean, best_low):
+            best = candidate
+    return best
+
+
+@torch.no_grad()
+def refine_astra_dense(model, val_batches, yt, iterations, target_acc):
+    """Try all other signed 2-bit values at each coordinate on fixed validation draws."""
+    if iterations <= 0:
+        return model
+    print(f"\n[Stage 3] Astra dense coordinate descent ({iterations} coordinates)...", flush=True)
+    weights = export_tensors(model, yt.device)
+    features = torch.cat([
+        fwd_layers_weights(model["layers"], weights, batch, end=-1).flatten(1)
+        for batch in val_batches
+    ])
+    labels = yt.repeat(len(val_batches))
+    dense = model["tensors"]["d"]
+    data = dense["data"].copy()
+    scale = dense["scale"]
+    head = weights["d"]
+    # Each batch has the same size, so counting correct predictions compares
+    # the mean exactly, including ties, without rounding floating-point scores.
+    def correct():
+        return int((F.linear(features, head).argmax(1) == labels).sum().item())
+
+    best = correct()
+    accepted = 0
+    for step in range(iterations):
+        if best / len(labels) >= target_acc:
+            break
+        index = step % len(data)
+        row, col = divmod(index, head.size(1))
+        old = data[index]
+        for value in (-2, -1, 0, 1):
+            if value == old:
+                continue
+            head[row, col] = value * scale
+            score = correct()
+            if score > best:
+                best = score
+                data[index] = value
+        head[row, col] = data[index] * scale
+        accepted += int(data[index] != old)
+        if (step + 1) % 48 == 0 or step + 1 == iterations:
+            print(f"  dense {step + 1}/{iterations} | accepted={accepted} | "
+                  f"mean={best / len(labels):.4f}", flush=True)
+    return {**model, "tensors": {**model["tensors"], "d": {**dense, "data": data}}}
 
 
 class All2C4S2Net(nn.Module):
@@ -1667,7 +1769,8 @@ def iterative_polish_refine(
 # CLI
 # ---------------------------------------------------------------------------
 def parse_args():
-    parser = argparse.ArgumentParser(description="Train a <=260-byte Q10 model (all2_c4_s2 + basin_hop/polish/two_opt).")
+    parser = argparse.ArgumentParser(description="Train a 260-byte Q10 model.")
+    parser.add_argument("--arch", choices=["astra", "all2_c4_s2"], default="astra")
     parser.add_argument("chars", help="Exact 10 unique characters from your GA8 Q10 prompt.")
     parser.add_argument("--device", default="auto", choices=["auto", "cuda", "mps", "cpu"])
     parser.add_argument("--data-dir", default="data", help="Directory to cache EMNIST gz files.")
@@ -1683,7 +1786,7 @@ def parse_args():
     parser.add_argument("--hop-rounds", type=int, default=8)
     parser.add_argument("--hop-steps", type=int, default=650)
     parser.add_argument("--hop-sweep-batch", type=int, default=4096)
-    parser.add_argument("--coord-iters", type=int, default=160)
+    parser.add_argument("--coord-iters", type=int, help="Coordinate budget (default 480 for Astra, 160 for all2_c4_s2).")
     parser.add_argument("--polish-rounds", type=int, default=2)
     parser.add_argument("--polish-passes", type=int, default=4)
     parser.add_argument("--polish-steps", type=int, default=220)
@@ -1696,7 +1799,10 @@ def parse_args():
     parser.add_argument("--deep-polish-passes", type=int, default=6, help="Extra pure_polish passes above --deep-threshold.")
     parser.add_argument("--deep-polish-lr", type=float, default=0.002, help="Lower pure_polish LR for deep polish.")
     parser.add_argument("--skip-teacher", action="store_true", help="Train student without teacher distillation.")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.coord_iters is None:
+        args.coord_iters = 480 if args.arch == "astra" else 160
+    return args
 
 
 def main():
@@ -1736,14 +1842,17 @@ def main():
     for attempt in range(1, attempts + 1):
         attempt_seed = args.seed + (attempt - 1) * args.seed_stride
         torch.manual_seed(attempt_seed)
-        _consume_reference_init_offset()
         print(f"\n========== Attempt {attempt}/{attempts} | student seed={attempt_seed} ==========", flush=True)
 
-        student = All2C4S2Net(t_bits=3).to(device)
+        if args.arch == "astra":
+            student = AstraNet().to(device)
+        else:
+            _consume_reference_init_offset()
+            student = All2C4S2Net(t_bits=3).to(device)
         initial_bytes = model_size_bytes(student.export())
         initial_macs = model_macs(student.export())
         print(
-            f"Architecture: all2_c4_s2 | bytes={initial_bytes} (<=260) | "
+            f"Architecture: {args.arch} | bytes={initial_bytes} (<=260) | "
             f"layers={len(student.layers)} (<=24) | MACs={initial_macs:,} (<=300,000)",
             flush=True,
         )
@@ -1751,29 +1860,34 @@ def main():
         assert len(student.layers) <= 24, f"Model exceeds 24 layers: {len(student.layers)}"
         assert initial_macs <= 300_000, f"Model exceeds 300k MACs: {initial_macs}"
 
-        best_model, _ = train_student(
-            student,
-            teacher,
-            x,
-            y,
-            xt,
-            yt,
-            args.student_steps,
-            device,
-            polish_steps=args.student_polish_steps,
-            lr=args.student_lr,
-        )
-        if best_model["tensors"]["t"]["bits"] == 3:
-            before = eval_model_batches(best_model, val_batches, yt)[0]
-            best_model = upgrade_tensor_bits(best_model, "t", 4)
-            after = eval_model_batches(best_model, val_batches, yt)[0]
-            assert before == after, "t 3->4 bit upgrade was not lossless"
-            print(
-                f"Upgraded tensor `t` 3->4 bits losslessly | bytes={model_size_bytes(best_model)} "
-                f"| val {before:.4f}->{after:.4f}",
-                flush=True,
+        if args.arch == "astra":
+            assert initial_bytes == 260
+            best_model = train_astra(student, teacher, x, y, val_batches, yt, args)
+            best_model = refine_astra_dense(best_model, val_batches, yt, args.coord_iters, args.target_acc)
+        else:
+            best_model, _ = train_student(
+                student,
+                teacher,
+                x,
+                y,
+                xt,
+                yt,
+                args.student_steps,
+                device,
+                polish_steps=args.student_polish_steps,
+                lr=args.student_lr,
             )
-        best_model = iterative_polish_refine(best_model, teacher, x, y, xt, yt, args, device)
+            if best_model["tensors"]["t"]["bits"] == 3:
+                before = eval_model_batches(best_model, val_batches, yt)[0]
+                best_model = upgrade_tensor_bits(best_model, "t", 4)
+                after = eval_model_batches(best_model, val_batches, yt)[0]
+                assert before == after, "t 3->4 bit upgrade was not lossless"
+                print(
+                    f"Upgraded tensor `t` 3->4 bits losslessly | bytes={model_size_bytes(best_model)} "
+                    f"| val {before:.4f}->{after:.4f}",
+                    flush=True,
+                )
+            best_model = iterative_polish_refine(best_model, teacher, x, y, xt, yt, args, device)
 
         mean_acc, low_acc, high_acc = eval_model_batches(best_model, val_batches, yt)
         print(
@@ -1794,8 +1908,19 @@ def main():
     final_bytes = model_size_bytes(overall_model)
     final_layers = len(overall_model["layers"])
     final_macs = model_macs(overall_model)
-    mean_acc, min_acc, max_acc = eval_model_batches(overall_model, val_batches, yt)
     payload = serialize_model(overall_model)
+    # Verify the exact JSON payload on fresh augmentations outside checkpoint selection.
+    exported = json.loads(payload)
+    for name, tensor in exported["tensors"].items():
+        bits = tensor["bits"]
+        limit = 2 ** (bits - 1)
+        assert len(tensor["data"]) == math.prod(tensor["shape"]), name
+        assert math.isfinite(tensor["scale"]) and tensor["scale"] > 0, name
+        assert all(
+            type(value) is int and (value in (-1, 1) if bits == 1 else -limit <= value < limit)
+            for value in tensor["data"]
+        ), f"Invalid {bits}-bit values in {name}"
+    mean_acc, min_acc, max_acc = evaluate_exported(exported, xt, yt, trials=5)
     file_bytes = len(payload.encode("utf-8"))
 
     print("\n=== Final Verification (before writing model.json) ===")
@@ -1805,6 +1930,8 @@ def main():
     print(f"MAC count:    {final_macs:,} / 300,000")
     print(f"Accuracy:     mean={mean_acc:.2%} | min={min_acc:.2%} | max={max_acc:.2%} (target {args.target_acc:.0%})")
 
+    if args.arch == "astra":
+        assert final_bytes == 260, f"Astra must occupy exactly 260 bytes, got {final_bytes}"
     assert final_bytes <= 260, (
         f"Model fails the 260-byte limit: {final_bytes} bytes "
         f"(layers={final_layers}, MACs={final_macs:,}, accuracy={mean_acc:.2%})"
@@ -1812,7 +1939,7 @@ def main():
     assert final_layers <= 24, f"Model exceeds 24 layers: {final_layers}"
     assert final_macs <= 300_000, f"Model exceeds 300,000 MACs: {final_macs:,}"
     if mean_acc < args.target_acc:
-        print(f"Warning: validation accuracy is below target {args.target_acc:.0%} after {attempts} attempt(s).")
+        print(f"Warning: fresh validation is below target {args.target_acc:.0%} after {attempt} attempt(s).")
 
     out_path = Path(args.out)
     out_path.write_text(payload, encoding="utf-8")

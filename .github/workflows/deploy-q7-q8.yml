@@ -1,0 +1,46 @@
+name: Deploy Q7 or Q8 Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      worker:
+        description: Worker to deploy
+        required: true
+        type: choice
+        options:
+          - q7
+          - q8
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Deploy selected Worker
+        env:
+          WORKER: ${{ inputs.worker }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ATTEST_KEY: ${{ secrets[format('{0}_ATTEST_KEY', inputs.worker)] }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$WORKER" in
+            q7|q8) cd "$WORKER" ;;
+            *) exit 1 ;;
+          esac
+          : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
+          : "${CLOUDFLARE_API_TOKEN:?Missing Cloudflare API token}"
+          : "${ATTEST_KEY:?Missing Worker attestation key}"
+          cp wrangler.toml.example wrangler.toml
+          printf '%s' "$ATTEST_KEY" | npx --yes wrangler@4.175.0 secret put ATTEST_KEY
+          unset ATTEST_KEY
+          npx --yes wrangler@4.175.0 deploy

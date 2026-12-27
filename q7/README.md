@@ -17,6 +17,11 @@ npx wrangler deploy
 
 Or run `./deploy.sh` (prompts for `ATTEST_KEY` without echoing it).
 
+For GitHub Actions, set the repository secrets `CLOUDFLARE_ACCOUNT_ID`,
+`CLOUDFLARE_API_TOKEN` and `Q7_ATTEST_KEY`. Manually run **Deploy Q7 or Q8 Worker**
+with `q7` selected. The workflow uses the checked-in Wrangler template and
+prints the deployment URL in the run output.
+
 ## Endpoints
 
 - `GET /` -> `{ ok: true, service: "ga8-q7-merkle-vault" }`

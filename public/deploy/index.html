@@ -16,20 +16,11 @@
     <a href="../">← GA8 Helper</a>
     <h1>Deploy your Workers</h1>
     <p>Choose Q6, Q7 or Q8. GitHub Actions will deploy your selection to a temporary Cloudflare account and verify each URL. Keep this tab open until you claim the account.</p>
-    <section id="create">
-      <h2>Create a private repository</h2>
-      <p>On <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub</a>, create a short-lived fine-grained token for your personal account. Give it only <strong>Repository creation → Write</strong> and mandatory metadata access. Select all repositories for creation only.</p>
+    <section id="configure" hidden>
+      <h2>Choose your deployment</h2>
+      <p>Authorize the GitHub App once. It creates a private repository in your personal account and configures the selected Workers. Choose <strong>Only select repositories</strong> and leave unrelated repositories unchecked. If GitHub requires broader access, cancel.</p>
       <label for="repo">New repository name</label>
       <input id="repo" autocomplete="off" spellcheck="false" maxlength="58" />
-      <label for="creation">Repository creation token</label>
-      <input id="creation" type="password" autocomplete="off" spellcheck="false" />
-      <button id="create-button" type="button">Create private repository</button>
-    </section>
-    <section id="configure" hidden>
-      <h2>Authorize deployment</h2>
-      <p>GitHub created <a id="repository" target="_blank" rel="noopener noreferrer"></a>. Create a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">second fine-grained token</a> for <strong>only this repository</strong>. Allow read/write for Contents, Workflows, Actions and Secrets. Revoke the creation token when finished.</p>
-      <label for="access">Deployment token</label>
-      <input id="access" type="password" autocomplete="off" spellcheck="false" />
       <label for="prefix">Worker name prefix</label>
       <input id="prefix" autocomplete="off" maxlength="59" spellcheck="false" />
       <fieldset>
@@ -49,10 +40,12 @@
       </fieldset>
       <p>Keys are encrypted for GitHub Actions. The browser keeps the result decryption key in memory only. Never enter an exam session token here.</p>
       <label><input type="checkbox" id="terms" /> I accept Cloudflare’s <a href="https://www.cloudflare.com/terms/" target="_blank" rel="noopener noreferrer">Terms</a> and <a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noopener noreferrer">Privacy Policy</a> for this temporary account.</label>
-      <button id="deploy-button" type="button">Deploy and verify</button>
+      <label><input type="checkbox" id="installed" /> I already installed the deployment App on this account.</label>
+      <button id="deploy-button" type="button">Authorize on GitHub and deploy</button>
     </section>
     <section id="progress" aria-live="polite">
-      <p id="status"></p>
+      <p id="status">Checking GitHub App availability…</p>
+      <a id="repository" hidden target="_blank" rel="noopener noreferrer">View private repository</a>
       <a id="run" hidden target="_blank" rel="noopener noreferrer">View GitHub Actions run</a>
       <div id="fallback" hidden>
         <p>GitHub blocked the automatic download. Download the encrypted result from the run and open it in this tab.</p>
@@ -67,7 +60,7 @@
       <a id="claim" class="button" target="_blank" rel="noopener noreferrer">Claim on Cloudflare</a>
       <h2>Verified Worker URLs</h2>
       <div id="urls"></div>
-      <p>Keep these URLs private. Revoke your GitHub tokens after deployment.</p>
+      <p>Keep these URLs private. You can remove the GitHub App after deployment.</p>
     </section>
   </main>
 </body>

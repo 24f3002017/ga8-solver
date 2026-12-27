@@ -12,8 +12,8 @@ export class DeployError extends Error {
 }
 
 export function github(token) {
-  if (!/^github_pat_[A-Za-z0-9_]+$/.test(token)) {
-    throw new DeployError("Use a fine-grained GitHub token. Classic tokens are not accepted.");
+  if (!token?.startsWith("ghs_")) {
+    throw new DeployError("GitHub did not issue a deployment grant.");
   }
   return async (path, method = "GET", data, binary = false) => {
     const headers = {
@@ -48,16 +48,6 @@ export function github(token) {
     }
     throw new DeployError("GitHub is temporarily unavailable. Check the Actions run before retrying.");
   };
-}
-
-export async function createRepository(gh, name) {
-  if (!/^ga8-[a-z0-9-]{3,54}$/.test(name)) throw new DeployError("Choose a valid deployment repository name.");
-  const repo = await gh("/user/repos", "POST", { name, private: true, auto_init: true });
-  if (!repo.private || repo.owner?.type !== "User" || repo.name !== name ||
-      !/^[A-Za-z0-9-]+$/.test(repo.owner.login)) {
-    throw new DeployError("GitHub did not confirm a private personal repository. No files were sent.");
-  }
-  return repo.owner.login + "/" + repo.name;
 }
 
 async function install(gh, path, branch, questions) {
@@ -107,10 +97,9 @@ export async function dispatch(gh, repo, questions, keys, prefix, progress) {
   }
   await sodium.ready;
   const path = "/repos/" + repo;
-  const [info, account] = await Promise.all([gh(path), gh("/user")]);
-  if (info.private !== true || info.full_name !== repo || info.owner.type !== "User" ||
-      !account.login || account.login !== info.owner.login) {
-    throw new DeployError("Use a token from the account that owns this private repository.");
+  const info = await gh(path);
+  if (info.private !== true || info.full_name !== repo || info.owner.type !== "User") {
+    throw new DeployError("GitHub did not confirm the private deployment repository.");
   }
   progress("Installing the selected Workers in your private repository…");
   await install(gh, path, info.default_branch, questions);

@@ -1,11 +1,13 @@
-import { DeployError, createRepository, dispatch, github, monitor, openResult } from "./automation.js";
+import { DeployError, dispatch, github, monitor, openResult } from "./automation.js";
+
+import { appConfig, authorize } from "./authorization.js";
 
 const el = id => document.getElementById(id);
 const questions = ["q6", "q7", "q8"];
 const progress = text => { el("status").textContent = text; };
 const fail = err => progress(err instanceof DeployError ? err.message : "Deployment interrupted. Check GitHub before retrying.");
-let repository;
 let run;
+let app;
 const suggested = "ga8-" + crypto.randomUUID().slice(0, 8);
 el("repo").value = suggested;
 el("prefix").value = suggested;
@@ -18,9 +20,16 @@ function take(id) {
 }
 
 function clearSecrets() {
-  for (const id of ["creation", "access", ...questions.map(q => q + "-key")]) el(id).value = "";
+  for (const id of questions.map(q => q + "-key")) el(id).value = "";
 }
 window.addEventListener("pagehide", clearSecrets);
+
+// Check availability before inviting anyone to enter attestation keys.
+appConfig().then(config => {
+  app = config;
+  el("configure").hidden = false;
+  progress("");
+}).catch(fail);
 
 for (const q of questions) {
   el(q).addEventListener("change", () => {
@@ -28,24 +37,6 @@ for (const q of questions) {
     if (!el(q).checked) take(q + "-key");
   });
 }
-
-el("create-button").addEventListener("click", async () => {
-  const button = el("create-button");
-  button.disabled = true;
-  try {
-    progress("Creating a private GitHub repository…");
-    repository = await createRepository(github(take("creation").trim()), el("repo").value.trim());
-    el("repository").textContent = repository;
-    el("repository").href = "https://github.com/" + repository;
-    el("create").hidden = true;
-    el("configure").hidden = false;
-    progress("");
-    el("access").focus();
-  } catch (err) {
-    fail(err);
-    button.disabled = false;
-  }
-});
 
 async function showResult(bytes) {
   const result = await openResult(run, bytes);
@@ -82,13 +73,25 @@ el("deploy-button").addEventListener("click", async () => {
     progress("Review and accept Cloudflare’s terms before creating a temporary preview.");
     return;
   }
+  const name = el("repo").value.trim();
+  const prefix = el("prefix").value.trim();
+  if (!/^ga8-[a-z0-9-]{3,54}$/.test(name) || !/^[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?$/.test(prefix)) {
+    progress("Use a repository name starting with ga8- and a Worker prefix with lowercase letters, digits and hyphens.");
+    return;
+  }
   const button = el("deploy-button");
   button.disabled = true;
+  el("configure").inert = true;
   const keys = {};
+  let gh;
   try {
-    const gh = github(take("access").trim());
+    const grant = await authorize(app, name, el("installed").checked, progress);
+    const repository = grant.repo;
+    gh = github(grant.token);
+    el("repository").href = "https://github.com/" + repository;
+    el("repository").hidden = false;
     for (const q of chosen) keys[q] = take(q + "-key");
-    run = await dispatch(gh, repository, chosen, keys, el("prefix").value.trim(), progress);
+    run = await dispatch(gh, repository, chosen, keys, prefix, progress);
     el("configure").hidden = true;
     el("run").href = "https://github.com/" + repository + "/actions/runs/" + run.id;
     el("run").hidden = false;
@@ -103,6 +106,8 @@ el("deploy-button").addEventListener("click", async () => {
       button.disabled = !!run;
     }
   } finally {
+    if (gh) await gh("/installation/token", "DELETE").catch(() => {});
+    el("configure").inert = false;
     clearSecrets();
     for (const q of chosen) delete keys[q];
   }

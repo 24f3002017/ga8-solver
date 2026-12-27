@@ -7,20 +7,56 @@ tab. It creates a private GitHub repository, installs only the selected
 Workers and preview workflow, encrypts the selected keys for GitHub Actions
 and follows the run. No Cloudflare API token or terminal is needed.
 
-1. Create a short-lived fine-grained GitHub token with **Repository creation**
-   write access. The new repository cannot be selected before it exists.
-   Use this token only for creation, then revoke it.
-2. Create a second fine-grained token limited to the new repository, with
-   read/write access to Contents, Workflows, Actions and Secrets. GitHub
-   requires these to install the workflow, dispatch it and set the keys.
-3. Enter the selected questions' attestation keys and accept Cloudflare's
-   terms for a temporary account. The workflow checks each URL and returns an
-   encrypted receipt. Keep the tab open. If browser download restrictions
-   intervene, download the encrypted artifact and select it in the same tab.
-4. Claim the account through Cloudflare within 60 minutes of creation.
-   Only the initiating tab holds the private decryption key. Closing it
-   before opening the result requires a new deployment. Revoke the token
-   after the run. Preview accounts are for temporary use.
+1. Choose Q6, Q7 or Q8, enter your own attestation keys, and review the
+   Cloudflare preview terms. Leave the suggested repository and Worker names
+   or customize them.
+2. Click **Authorize on GitHub and deploy**. Allow the popup. For a first
+   deployment, install the GitHub App on your personal account and approve
+   its authorization. Use **Only select repositories** and leave unrelated
+   repositories unchecked. Cancel if GitHub requires broader access.
+   If already installed, tick the corresponding box before starting.
+3. Leave the tab open. The App creates the private repository, installs the
+   workflow and starts deployment. The page polls the run, verifies the
+   result and opens the encrypted receipt. If the browser blocks the download,
+   select the encrypted file from the linked run in the same tab.
+4. Claim your temporary Cloudflare account within 60 minutes of creation.
+   Only the initiating tab holds the private receipt key. Closing it before
+   opening the receipt requires a new deployment. You can uninstall the
+   GitHub App once you have the URLs and claim link.
+
+No personal access token, Cloudflare API token, terminal command or manual
+repository setup is needed for this flow. If the deployment page reports that
+authorization is unavailable, the site owner must activate the App first.
+
+## One-time GitHub App activation for the site owner
+
+The browser uses a same-origin Pages Function at `/deploy/auth`. The existing
+Pages project, static directory and domain stay in place. GitHub App registration
+and secret provisioning are operator tasks, not student steps.
+
+- Register a GitHub App installable on other accounts. Set the callback URL to
+  `https://ga8-solver.pages.dev/deploy/authorized` and enable **Request
+  user authorization (OAuth) during installation**. Enable expiring user
+  tokens. No webhooks or event subscriptions are needed.
+- Grant repository **Repository creation, Contents, Workflows, Actions and
+  Secrets** read/write and the mandatory Metadata read permission. Do not
+  request Administration, organization or unrelated account permissions.
+  The broker rejects all-repository installations. GitHub grants an App
+  access to repositories it creates when installed with selected access.
+  [GitHub App installation permissions](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps)
+- Supply `GA8_APP_SLUG` and `GA8_APP_CLIENT_ID` to the Pages Function. Supply
+  `GA8_APP_CLIENT_SECRET` and `GA8_APP_PRIVATE_KEY` as encrypted runtime
+  secrets. Use an unencrypted PKCS#8 PEM representation of the GitHub App
+  signing key inside the secret binding. Do not commit either secret.
+- The broker exchanges the one-use authorization code, checks the user and
+  personal installation, creates a private repository, and requests an
+  installation token restricted to its ID. It attempts to revoke the user
+  grant after the exchange. The browser revokes the installation token after
+  monitoring. Tokens are never persisted by the deployment page.
+- Check `/deploy/auth` for a JSON response containing only the App slug and
+  client ID. Test with a dedicated account and dummy keys before inviting
+  students. A missing configuration returns HTTP 503. If the endpoint returns
+  HTML, the Pages build did not pick up the Function.
 
 The browser page uses locally served libsodium and libsodium-wrappers 0.9.0
 for sealed boxes. After changing any Worker, its config or the preview

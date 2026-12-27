@@ -4,6 +4,28 @@ import { appConfig, authorize } from "./authorization.js";
 
 const el = id => document.getElementById(id);
 const questions = ["q6", "q7", "q8"];
+const EXAM_ORIGIN = "https://exam.sanand.workers.dev";
+let examChannel;
+const selection = location.hash.match(/^#workers=([678](?:,[678]){0,2})$/);
+if (selection && window.opener) {
+  const requested = new Set(selection[1].split(",").map(n => "q" + n));
+  for (const q of questions) {
+    el(q).checked = requested.has(q);
+    el(q + "-key").disabled = !requested.has(q);
+  }
+  // The exam gets a one-way result channel. Detach before any authorization.
+  const channel = new MessageChannel();
+  window.opener.postMessage({ type: "ga8-deployment-ready" }, EXAM_ORIGIN, [channel.port2]);
+  window.opener = null;
+  examChannel = channel.port1;
+}
+
+function reportToExam(message) {
+  if (!examChannel) return;
+  examChannel.postMessage(message);
+  examChannel.close();
+  examChannel = null;
+}
 const progress = text => { el("status").textContent = text; };
 const fail = err => progress(err instanceof DeployError ? err.message : "Deployment interrupted. Check GitHub before retrying.");
 let run;
@@ -29,7 +51,10 @@ appConfig().then(config => {
   app = config;
   el("configure").hidden = false;
   progress("");
-}).catch(fail);
+}).catch(err => {
+  fail(err);
+  reportToExam({ type: "unavailable" });
+});
 
 for (const q of questions) {
   el(q).addEventListener("change", () => {
@@ -41,7 +66,9 @@ for (const q of questions) {
 async function showResult(bytes) {
   const result = await openResult(run, bytes);
   el("claim").href = result.claim;
+  const urls = {};
   for (const q of run.questions) {
+    urls[q] = result.urls[q];
     const line = document.createElement("p");
     line.textContent = q.toUpperCase() + "  " + result.urls[q];
     const copy = document.createElement("button");
@@ -60,6 +87,7 @@ async function showResult(bytes) {
   el("fallback").hidden = true;
   el("result").hidden = false;
   progress("All selected Workers passed verification.");
+  reportToExam({ type: "verified", urls });
   el("claim").focus();
 }
 

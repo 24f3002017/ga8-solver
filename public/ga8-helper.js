@@ -2,14 +2,15 @@
  * GA8 Educational Helper Toolkit — Browser Console Utility
  * Target page: exam.sanand.workers.dev (or any compatible TDS GA8 page)
  *
- * Privacy: 100% client-side. Zero telemetry. Never sends data to third parties.
+ * Privacy: The console runs locally. Deployment authorization runs on the separate trusted page.
  * Safety: Never auto-clicks Check, Save, or Submit buttons on the exam page.
  *
  * Usage:
  *   Paste into DevTools Console, or load via:
  *   await import('https://<your-host>/ga8-helper.js')
  *
- * Zero-popup flow:
+ * Q6–Q8 deployment opens separately on ga8-solver.pages.dev when URLs are missing.
+ * Only verified Worker URLs return to the exam. Keys and the claim link stay there.
  *   On load, autoFillAll() detects Q1–Q10, fills eligible answer textareas once
  *   with pretty JSON, shows a dismissible bottom-right toast, and logs a
  *   console.table summary. Q5 is handled last: if all 8 receipt keys are already
@@ -3033,7 +3034,7 @@
   ];
 
   // ---------------------------------------------------------------------------
-  // Zero-popup auto-fill flow (toast + console.table + safe textarea writes)
+  // Auto-fill flow (toast + console.table + safe textarea writes)
   // ---------------------------------------------------------------------------
   let toastEl = null;
   let toastTimer = null;
@@ -3601,11 +3602,7 @@
         if (m) return m[0].replace(/[).,;:'"\]]+$/g, "");
       }
     }
-    for (const el of document.querySelectorAll("input, textarea")) {
-      if (isInsideHelperUi(el)) continue;
-      const v = fromInput(el);
-      if (v) return v;
-    }
+    // A Q7 or Q8 URL must never be mistaken for the Q6 ledger endpoint.
     return "";
   }
 
@@ -3854,6 +3851,115 @@
     }
   }
 
+  const DEPLOY_ORIGIN = "https://ga8-solver.pages.dev";
+  let deployment = null;
+
+  function missingWorkers(map, options, numbers = [6, 7, 8]) {
+    return numbers.filter(n => {
+      const { answer, container } = map[`q${n}`] || {};
+      if (!isValidQuestionAnswer(answer, container, n) || answer.disabled || answer.readOnly ||
+          !answer.matches(EXACT_Q_ANSWER_SELECTORS[n]) || !container.matches(EXACT_Q_CONTAINER_SELECTORS[n]) ||
+          answer.value.trim()) return false;
+      if (n === 6) return ["url", "text"].includes(answer.type) && !options.workerUrl && !detectWorkerUrlFromDom(container);
+      return !options.url && !options[`q${n}Url`];
+    });
+  }
+
+  function applyWorkerUrls(numbers, urls) {
+    const map = detectQuestionMap();
+    const filled = [];
+    for (const n of missingWorkers(map, {}, numbers)) {
+      const url = urls[`q${n}`];
+      // Only an unadorned HTTPS workers.dev origin may cross the boundary.
+      if (typeof url !== "string" || !/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(url)) continue;
+      setNativeInputValue(map[`q${n}`].answer, url);
+      filled.push(`Q${n}`);
+    }
+    return filled;
+  }
+
+  function startDeployment(numbers) {
+    if (!numbers.length || deployment || window.location.origin !== "https://exam.sanand.workers.dev") return;
+    const destination = DEPLOY_ORIGIN + "/deploy/#workers=" + numbers.join(",");
+    document.querySelector('[data-ga8-toast="deployment"]')?.remove();
+    const notice = document.createElement("aside");
+    notice.setAttribute("data-ga8-toast", "deployment");
+    notice.style.cssText = "position:fixed;right:16px;top:16px;max-width:min(360px,85vw);z-index:2147483647;" +
+      "background:#0d0f12;color:#f0f2f5;border:1px solid #3a4048;padding:12px;font:14px/1.4 system-ui";
+    const message = document.createElement("div");
+    message.setAttribute("role", "status");
+    const retry = makeToastButton("Open deployment", launch, { primary: true });
+    const dismiss = makeToastButton("Dismiss", () => {
+      disconnect();
+      notice.remove();
+    });
+    notice.append(message, retry, dismiss);
+    document.body.appendChild(notice);
+    deployment = notice;
+    let popup, channel, timer;
+
+    function disconnect() {
+      window.removeEventListener("message", connect);
+      clearInterval(timer);
+      channel?.close();
+      channel = null;
+      popup = null;
+      deployment = null;
+    }
+
+    function finish(text, canRetry = false) {
+      disconnect();
+      message.textContent = text;
+      retry.hidden = !canRetry;
+    }
+
+    function connect(event) {
+      if (!popup || event.origin !== DEPLOY_ORIGIN || event.source !== popup ||
+          event.data?.type !== "ga8-deployment-ready" || event.ports?.length !== 1) return;
+      window.removeEventListener("message", connect);
+      channel = event.ports[0];
+      channel.onmessage = ({ data }) => {
+        if (data?.type === "unavailable") {
+          finish("Deployment unavailable. See the trusted window for details.", true);
+        } else if (data?.type === "verified" && data.urls && typeof data.urls === "object") {
+          const filled = applyWorkerUrls(numbers, data.urls);
+          finish(filled.length ? `Filled ${filled.join(", ")}. Claim your Workers in the deployment window.` :
+            "No empty matching fields. See the verified URLs in the deployment window.");
+        }
+      };
+    }
+
+    function launch() {
+      if (popup || (deployment && deployment !== notice)) return;
+      deployment = notice;
+      try {
+        popup = window.open("about:blank", "_blank", "popup,width=740,height=850");
+        if (!popup) throw new Error("Popup blocked");
+        // Navigate without the exam URL as referrer. The trusted page detaches
+        // its opener after transferring a one-use channel for public URLs.
+        const link = popup.document.createElement("a");
+        link.href = destination;
+        link.rel = "noreferrer";
+        link.referrerPolicy = "no-referrer";
+        popup.document.body.appendChild(link);
+        window.addEventListener("message", connect);
+        link.click();
+        retry.hidden = true;
+        message.textContent = "Continue deployment in the ga8-solver.pages.dev window.";
+        const deadline = Date.now() + 25 * 60 * 1000;
+        timer = setInterval(() => {
+          if (popup.closed || Date.now() > deadline) {
+            finish("Deployment window closed or timed out. Check your run before retrying.", true);
+          }
+        }, 1000);
+      } catch {
+        popup?.close();
+        finish("Allow popups or click Open deployment to continue on ga8-solver.pages.dev.", true);
+      }
+    }
+    launch();
+  }
+
   let autoFillRunning = null;
 
   async function autoFillAll(options = {}) {
@@ -3867,6 +3973,8 @@
       showToast("GA8 auto-fill running...", { sticky: true });
       const qmap = detectQuestionMap();
       const ctx = extractContext();
+      const pendingWorkers = missingWorkers(qmap, opts);
+      startDeployment(pendingWorkers);
       const rows = [];
       let filled = 0;
 
@@ -3874,6 +3982,10 @@
         const info = qmap[`q${n}`] || {};
         const answer = info.answer || null;
         try {
+          if (pendingWorkers.includes(n)) {
+            rows.push({ Question: `Q${n}`, Status: "needs_input", Note: "Open the trusted deployment window to continue." });
+            return;
+          }
           if (!answer) {
             if (n >= 6) {
               const solved = await solveForQuestion(n, ctx, opts, info);
@@ -4050,6 +4162,9 @@
     const info = qmap[`q${n}`] || {};
     const ctx = { ...extractContext(), ...options };
     const solved = await solveForQuestion(n, ctx, options, info);
+    if (n >= 6 && n <= 8 && solved.status === "needs_input") {
+      startDeployment(missingWorkers(qmap, options, [n]));
+    }
     let fill = { filled: false, reason: "not_attempted" };
     if (solved.status === "ok") {
       const answer = n === 5 ? findQ5AnswerTextarea(info) : info.answer;

@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
@@ -43,6 +44,61 @@ class DeploymentTests(unittest.TestCase):
                 self.assertEqual(seal.call_args.args[0], {"urls": {"q6": URL, "q8": URL}, "claim": claim})
                 self.assertEqual((Path(temp) / "preview-result.bin").read_bytes(), b"sealed")
                 self.assertNotIn("ATTEST_KEY", os.environ)
+
+    def test_preview_fails_after_q6_verification(self):
+        with TemporaryDirectory() as temp:
+            env = {"RUNNER_TEMP": temp, "QUESTIONS": "q6,q7,q8", "PREFIX": "student",
+                   "RECIPIENT": "A" * 43 + "=", "Q6_ATTEST_KEY": "mock6",
+                   "Q7_ATTEST_KEY": "mock7", "Q8_ATTEST_KEY": "mock8"}
+            claim = "https://dash.cloudflare.com/claim-preview?claimToken=private"
+            url = "https://student-q6.example.workers.dev"
+
+            def wrangler(command, **options):
+                if "--dry-run" in command:
+                    return Mock(returncode=0)
+                if "student-q6" in command:
+                    record = {"type": "deploy", "worker_name": "student-q6", "targets": [url]}
+                    Path(options["env"]["WRANGLER_OUTPUT_FILE_PATH"]).write_text(json.dumps(record))
+                    return Mock(returncode=0, stdout=f"Claim URL: {claim}")
+                return Mock(returncode=1, stdout=(
+                    f"Claim URL: {claim}\nA request to the Cloudflare API (/accounts/private-id) failed.\n"
+                    "mock7 ::error::private message \x1b[31m[code: 10021]\x1b[0m\n"
+                    "- nested [code: 10021]\n"
+                ))
+
+            with patch.dict(os.environ, env, clear=True), patch("subprocess.run", side_effect=wrangler) as run, \
+                    patch.object(worker, "verify") as verify, patch.object(preview, "seal") as seal:
+                with self.assertRaises(worker.DeploymentError) as failure:
+                    preview.run()
+                self.assertEqual(str(failure.exception),
+                                 "Q7 (student-q7) preview deployment: Wrangler failed. Cloudflare error code: 10021.")
+                self.assertEqual(run.call_count, 5)
+                verify.assert_called_once_with("q6", url, "mock6")
+                seal.assert_not_called()
+                self.assertNotIn("ATTEST_KEY", os.environ)
+
+    def test_wrangler_failure_diagnostics(self):
+        with TemporaryDirectory() as temp, patch.dict(os.environ, {
+            "RUNNER_TEMP": temp, "CLOUDFLARE_API_TOKEN": "private-token",
+            "CLOUDFLARE_ACCOUNT_ID": "private-id", "ATTEST_KEY": "private-key",
+        }, clear=True), patch("subprocess.run") as run:
+            run.return_value = Mock(returncode=1, stdout="private-token [code: 10000]\n- private-key [code: 10001]")
+            with self.assertRaises(worker.DeploymentError) as failure:
+                worker.deploy("q8", "custom-worker", False)
+            self.assertEqual(str(failure.exception),
+                             "Q8 (custom-worker) deployment: Wrangler failed. Cloudflare error codes: 10000, 10001.")
+            self.assertEqual(run.call_args.kwargs["stdout"], subprocess.PIPE)
+            self.assertEqual(run.call_args.kwargs["stderr"], subprocess.STDOUT)
+
+            run.return_value.stdout = "HTTP 403 [code: private-id] [code: 1234567890123456] [code: 123abc]"
+            with self.assertRaises(worker.DeploymentError) as failure:
+                worker.deploy("q7", "", True)
+            self.assertEqual(str(failure.exception),
+                             "Q7 (ga8-q7-merkle-vault) dry run: Wrangler failed. No Cloudflare error code reported.")
+
+            run.side_effect = subprocess.TimeoutExpired("wrangler", 240, output=b"private-key")
+            with self.assertRaisesRegex(worker.DeploymentError, r"Q8 \(custom-worker\) preview deployment: Wrangler timed out"):
+                worker.deploy("q8", "custom-worker", False, preview=True)
 
     def test_missing_q6(self):
         with TemporaryDirectory() as temp, patch.object(worker, "ROOT", Path(temp)):

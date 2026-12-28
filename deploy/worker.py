@@ -22,7 +22,7 @@ WORKER_URL = rf"https://{NAME}\.{NAME}\.workers\.dev"
 
 
 class DeploymentError(Exception):
-    """Only fixed, credential-free messages may reach the Actions log."""
+    """Only fixed messages, validated Worker names and numeric codes may reach the Actions log."""
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -110,8 +110,23 @@ def verify(worker, url, key):
     raise DeploymentError("Worker verification timed out. Check the deployment before retrying.")
 
 
+def wrangler_error(output):
+    # Wrangler renders API errors and their nested causes as [code: N].
+    # The surrounding text can contain credentials, account IDs and claim links.
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    codes = list(dict.fromkeys(re.findall(r"\[code:[ \t]*([0-9]{1,9})\]", plain)))
+    if not codes:
+        return "No Cloudflare error code reported."
+    label = "code" if len(codes) == 1 else "codes"
+    return f"Cloudflare error {label}: {', '.join(codes)}."
+
+
 def deploy(worker, override, dry_run, *, preview=False):
     config, name = configuration(worker, override)
+    stage = "preview deployment" if preview else "deployment"
+    if dry_run:
+        stage = "dry run"
+    context = f"{worker.upper()} ({name}) {stage}"
     temp = Path(os.environ["RUNNER_TEMP"])
     wrangler = temp / "tools/node_modules/.bin/wrangler"
     command = [str(wrangler), "deploy", "--name", name]
@@ -146,13 +161,17 @@ def deploy(worker, override, dry_run, *, preview=False):
         command.extend(["--config", settings.name])
         output = Path(scratch) / "deploy.jsonl"
         env["WRANGLER_OUTPUT_FILE_PATH"] = str(output)
-        result = subprocess.run(
-            command, input=secret_input, text=True, env=env, cwd=config.parent,
-            stdout=subprocess.PIPE if preview else subprocess.DEVNULL,
-            stderr=subprocess.STDOUT if preview else subprocess.DEVNULL, timeout=240,
-        )
+        try:
+            result = subprocess.run(
+                command, input=secret_input, text=True, errors="replace", env=env, cwd=config.parent,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240,
+            )
+        except subprocess.TimeoutExpired:
+            raise DeploymentError(
+                f"{context}: Wrangler timed out. Check the Cloudflare dashboard before retrying."
+            ) from None
         if result.returncode:
-            raise DeploymentError("Wrangler failed. Check the Worker config, account permissions and workers.dev setup.")
+            raise DeploymentError(f"{context}: Wrangler failed. {wrangler_error(result.stdout)}")
         if dry_run:
             print(f"{worker.upper()} dry run passed.")
             return
@@ -179,7 +198,5 @@ if __name__ == "__main__":
         deploy(os.environ.get("WORKER"), os.environ.get("WORKER_NAME"), args.dry_run)
     except DeploymentError as exc:
         sys.exit(str(exc))
-    except subprocess.TimeoutExpired:
-        sys.exit("Wrangler timed out. Check the Cloudflare dashboard before retrying.")
     except (OSError, ValueError, TypeError, AttributeError, KeyError):
         sys.exit("Could not read the configuration or verify the deployment. Check Wrangler and the Worker response.")
